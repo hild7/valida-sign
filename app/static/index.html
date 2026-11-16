@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>valida-sign</title>
+<style>
+  :root { --bg:#f6f7f9; --fg:#1d2330; --muted:#5b6475; --card:#fff; --line:#dde1e8; --accent:#1f4fd8;
+          --ok:#116b3a; --okbg:#dff5e8; --bad:#a11a1a; --badbg:#fde4e4; --warn:#7a5200; --warnbg:#fff1cc; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#12151b; --fg:#e8ebf1; --muted:#9aa3b5; --card:#1b2029; --line:#2b3240; --accent:#7ea2ff;
+            --ok:#7fe0a8; --okbg:#143324; --bad:#ff9a9a; --badbg:#3a1a1a; --warn:#ffd277; --warnbg:#3a2e10; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 system-ui,sans-serif; background:var(--bg); color:var(--fg); }
+  main { max-width:1100px; margin:0 auto; padding:24px 16px 48px; }
+  h1 { font-size:1.4rem; margin:0 0 4px; } p.sub { margin:0 0 20px; color:var(--muted); }
+  #drop { border:2px dashed var(--line); border-radius:12px; background:var(--card); padding:32px 16px;
+          text-align:center; cursor:pointer; }
+  #drop.over { border-color:var(--accent); }
+  button { font:inherit; padding:8px 14px; border-radius:8px; border:1px solid var(--line);
+           background:var(--card); color:var(--fg); cursor:pointer; }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button:disabled { opacity:.5; cursor:default; }
+  .bar { display:flex; gap:8px; flex-wrap:wrap; margin:16px 0; align-items:center; }
+  #token { display:none; } #token.show { display:inline-block; padding:8px; border-radius:8px;
+           border:1px solid var(--line); background:var(--card); color:var(--fg); }
+  .scroll { overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-size:.8rem; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); }
+  .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:.8rem; white-space:nowrap; }
+  .ok { background:var(--okbg); color:var(--ok); } .bad { background:var(--badbg); color:var(--bad); }
+  .warn { background:var(--warnbg); color:var(--warn); } .none { background:var(--line); color:var(--muted); }
+  small { color:var(--muted); display:block; }
+  #msg { margin:12px 0; } #msg.err { color:var(--bad); }
+  #notices p { margin:8px 0; padding:8px 12px; border-radius:8px; background:var(--warnbg); color:var(--warn); }
+</style>
+</head>
+<body>
+<main>
+  <h1>valida-sign</h1>
+  <p class="sub">Valida assinatura digital (qualificada ou avançada) e PDF/A dos arquivos. Os PDFs não saem da rede interna.</p>
+
+  <div id="drop" tabindex="0" role="button" aria-label="Selecionar PDFs">
+    Arraste os PDFs aqui ou clique para selecionar
+    <input id="file" type="file" accept="application/pdf,.pdf" multiple hidden>
+  </div>
+
+  <div class="bar">
+    <input id="token" type="password" placeholder="Token de acesso" aria-label="Token de acesso">
+    <button id="go" class="primary" disabled>Validar</button>
+    <button id="csv" disabled>Baixar CSV</button>
+    <button id="xlsx" disabled>Baixar XLSX</button>
+    <span id="count"></span>
+  </div>
+  <div id="msg" role="status"></div>
+  <div id="notices" role="alert"></div>
+
+  <div class="scroll">
+    <table id="tbl" hidden>
+      <thead><tr><th>Arquivo</th><th>Assinatura</th><th>Situação</th><th>Tipo</th><th>PDF/A</th><th>Detalhes</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let files = [], last = null;
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* sem storage: segue sem lembrar */ } }
+};
+
+function setFiles(list) {
+  files = [...list];
+  $('count').textContent = files.length ? files.length + ' arquivo(s) selecionado(s)' : '';
+  $('go').disabled = !files.length;
+}
+$('drop').onclick = () => $('file').click();
+$('drop').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') $('file').click(); };
+$('file').onchange = (e) => setFiles(e.target.files);
+['dragover', 'dragenter'].forEach(ev => $('drop').addEventListener(ev, e => { e.preventDefault(); $('drop').classList.add('over'); }));
+['dragleave', 'drop'].forEach(ev => $('drop').addEventListener(ev, e => { e.preventDefault(); $('drop').classList.remove('over'); }));
+$('drop').addEventListener('drop', e => setFiles(e.dataTransfer.files));
+$('token').value = store.get('token') || '';
+
+function headers() {
+  const t = $('token').value.trim();
+  return t ? { Authorization: 'Bearer ' + t } : {};
+}
+function msg(text, err) { $('msg').textContent = text; $('msg').className = err ? 'err' : ''; }
+function badge(text, cls) { const s = document.createElement('span'); s.className = 'badge ' + cls; s.textContent = text; return s; }
+function cell(tr, ...nodes) { const td = tr.insertCell(); nodes.forEach(n => td.append(n)); return td; }
+function note(text) { const s = document.createElement('small'); s.textContent = text; return s; }
+
+const STATUS = {
+  VALIDA: ['Válida', 'ok'], INVALIDA: ['Inválida', 'bad'],
+  VALIDA_REVOGACAO_NAO_VERIFICADA: ['Válida (revogação não verificada)', 'warn'],
+  VALIDA_COM_ALTERACOES_POSTERIORES: ['Válida (arquivo alterado após a assinatura)', 'warn']
+};
+const KIND = { QUALIFICADA: 'Qualificada', AVANCADA: 'Avançada' };
+
+function pdfaCell(p) {
+  if (!p) return badge('—', 'none');
+  if (p.error) return badge('erro', 'warn');
+  return p.is_pdfa ? badge(p.part || 'PDF/A', 'ok') : badge('Não é PDF/A', 'bad');
+}
+
+function render(reports) {
+  const body = $('tbl').tBodies[0]; body.replaceChildren();
+  for (const r of reports) {
+    const sigs = r.signatures.length ? r.signatures : [null];
+    for (const s of sigs) {
+      const tr = body.insertRow();
+      cell(tr, document.createTextNode(r.filename));
+      cell(tr, document.createTextNode(s ? s.field_name : ''), ...(s ? [note(s.signer)] : []));
+      const st = s ? STATUS[s.status] : null;
+      cell(tr, r.error ? badge('Erro', 'bad') : st ? badge(st[0], st[1]) : badge('Sem assinatura', 'none'));
+      cell(tr, document.createTextNode(s && s.kind ? KIND[s.kind] : ''));
+      cell(tr, pdfaCell(r.pdfa));
+      const extra = [r.error, r.pdfa && r.pdfa.error, s && s.reason, s && s.warning].filter(Boolean);
+      cell(tr, ...extra.map(note));
+    }
+  }
+  $('tbl').hidden = false;
+}
+
+$('go').onclick = async () => {
+  const form = new FormData();
+  files.forEach(f => form.append('files', f, f.name));
+  $('go').disabled = true; msg('Validando…');
+  try {
+    const res = await fetch('/api/validate', { method: 'POST', body: form, headers: headers() });
+    if (res.status === 401) { $('token').classList.add('show'); msg('Informe o token de acesso e tente de novo.', true); return; }
+    if (!res.ok) { const j = await res.json().catch(() => ({})); msg(j.detail || 'Erro ' + res.status, true); return; }
+    store.set('token', $('token').value.trim());
+    last = await res.json(); render(last.reports); msg('Concluído.');
+    $('notices').replaceChildren(...(last.notices || []).map(t => { const p = document.createElement('p'); p.textContent = t; return p; }));
+    $('csv').disabled = $('xlsx').disabled = false;
+  } catch (e) { msg('Falha de conexão com o servidor.', true); }
+  finally { $('go').disabled = !files.length; }
+};
+
+async function download(fmt) {
+  try {
+    const res = await fetch('/api/report/' + fmt, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...headers() }, body: JSON.stringify(last)
+    });
+    if (res.status === 401) { $('token').classList.add('show'); msg('Informe o token de acesso e tente de novo.', true); return; }
+    if (res.status === 413) { msg('Relatório grande demais para gerar de uma vez (limite de 5 MB). Valide menos arquivos por vez.', true); return; }
+    if (!res.ok) { msg('Não foi possível gerar o relatório (erro ' + res.status + ').', true); return; }
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement('a'); a.href = url; a.download = 'relatorio-validacao.' + fmt; a.click();
+    URL.revokeObjectURL(url);
+  } catch (e) { msg('Falha de conexão com o servidor.', true); }
+}
+$('csv').onclick = () => download('csv');
+$('xlsx').onclick = () => download('xlsx');
+</script>
+</body>
+</html>

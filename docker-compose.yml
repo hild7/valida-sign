@@ -1,0 +1,26 @@
+services:
+  valida-sign:
+    build:
+      context: .
+      args:
+        VERAPDF_SHA256: ${VERAPDF_SHA256:?informe o SHA-256 do instalador do veraPDF}
+    ports:
+      # Porta incomum no host para evitar conflito; troque com VALIDA_HOST_PORT no .env
+      - "${VALIDA_HOST_PORT:-18642}:8000"
+    environment:
+      # Login (desligado por padrão). Para ligar: VALIDA_AUTH_ENABLED=true e tokens.
+      VALIDA_AUTH_ENABLED: "${VALIDA_AUTH_ENABLED:-false}"
+      VALIDA_AUTH_TOKENS: '${VALIDA_AUTH_TOKENS:-[]}'
+      # Limites por lote
+      VALIDA_MAX_FILES_PER_BATCH: "50"
+      # Atrás do Cloudflare (plano gratuito) o corpo da requisição é limitado a 100 MB
+      VALIDA_MAX_FILE_SIZE_MB: "90"
+      VALIDA_MAX_BATCH_SIZE_MB: "90"
+      VALIDA_MAX_CONCURRENCY: "4"
+      VALIDA_FETCH_TIMEOUT_S: "10"
+      VALIDA_REVOCATION_MODE: "soft-fail"   # ou "require"
+    volumes:
+      # Raízes ICP-Brasil fora da imagem: atualizar não exige rebuild
+      - ./app/trust/icp_brasil:/app/app/trust/icp_brasil:ro
+      - ./app/trust/other:/app/app/trust/other:ro
+    restart: unless-stopped
