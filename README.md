@@ -15,10 +15,10 @@ python scripts/update_icp_roots.py --url <URL-https-do-pacote> --sha256 <impress
 # 2. Suba
 # informe o SHA-256 do instalador do veraPDF (conferido no site oficial)
 VERAPDF_SHA256=<hash> docker compose up -d --build
-curl localhost:8000/healthz    # ok
+curl localhost:18642/healthz    # ok (porta do host; troque com VALIDA_HOST_PORT)
 ```
 
-Abra `http://<servidor>:8000`. Sem raízes em `app/trust/icp_brasil/`, toda assinatura sai
+Abra `http://<servidor>:18642`. Sem raízes em `app/trust/icp_brasil/`, toda assinatura sai
 como "avançada" (nenhuma cadeia chega a uma raiz ICP-Brasil).
 
 ## Configuração (variáveis `VALIDA_*`)
@@ -60,3 +60,29 @@ python -m venv .venv && .venv/Scripts/pip install -e ".[dev]"
 ```
 
 Testes de PDF/A com o binário real são ignorados se o veraPDF não estiver instalado.
+
+## Publicar atrás do Traefik + Cloudflare (LXC Debian no Proxmox)
+
+- **LXC:** o Docker dentro de LXC exige `nesting=1` (e, em LXC sem privilégios, `keyctl=1`) em *Options → Features*.
+- **Porta:** o contêiner escuta em 8000 e o host publica `18642` (`VALIDA_HOST_PORT` no `.env` para mudar).
+- **Traefik** (provider de arquivo; troque o IP pelo da LXC):
+
+```yaml
+http:
+  routers:
+    valida-sign:
+      rule: Host(`valida.seudominio.com.br`)
+      entryPoints: [websecure]
+      tls: {}
+      service: valida-sign
+  services:
+    valida-sign:
+      loadBalancer:
+        servers:
+          - url: http://IP-DA-LXC:18642
+```
+
+- **Login:** a aplicação processa documentos de cartório; exposta na internet, ligue o login no `.env`:
+  `VALIDA_AUTH_ENABLED=true` e `VALIDA_AUTH_TOKENS=["token-longo-e-aleatorio"]`. De preferência proteja também com Cloudflare Access.
+- **Limites do Cloudflare:** corpo máx. de 100 MB (plano gratuito; por isso o padrão é 90 MB por lote) e 100 s de espera por resposta (erro 524). Lotes com muitas assinaturas e LCR lenta podem passar disso; nesse caso envie menos arquivos por vez.
+- **Firewall:** libere a porta 18642 só para o IP do Traefik.
