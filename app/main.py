@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel
 
 from app.auth import require_auth
+from app.classify import load_icp_roots
 from app.config import Settings, get_settings
 from app.limits import enforce_limits, read_limited
 from app.models import FileReport
@@ -53,7 +54,12 @@ def validate(files: list[UploadFile]):
     enforce_limits(files, settings)
     max_bytes = settings.max_file_size_mb * 1024 * 1024
     loaded = [(f.filename or "sem-nome.pdf", read_limited(f, max_bytes)) for f in files]
-    return {"reports": [asdict(r) for r in validate_batch(loaded, settings)]}
+    notices = []
+    if not load_icp_roots(settings.icp_roots_dir):
+        notices.append(
+            "Nenhuma raiz ICP-Brasil carregada: toda assinatura aparecerá como avançada. "
+            "Instale as raízes (scripts/update_icp_roots.py).")
+    return {"reports": [asdict(r) for r in validate_batch(loaded, settings)], "notices": notices}
 
 
 class ReportRequest(BaseModel):

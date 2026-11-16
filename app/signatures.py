@@ -2,39 +2,40 @@ import hashlib
 from pathlib import Path
 
 from asn1crypto import x509 as a_x509
+from cryptography.hazmat.primitives import serialization
 from pyhanko.pdf_utils.crypt import AuthStatus
 from pyhanko.pdf_utils.reader import PdfFileReader
+from pyhanko.sign.diff_analysis import ModificationLevel
 from pyhanko.sign.general import find_cms_attribute_iter
 from pyhanko.sign.validation import validate_pdf_signature
 from pyhanko_certvalidator import ValidationContext
-from pyhanko_certvalidator.errors import PathError, ValidationError
+from pyhanko_certvalidator.errors import PathError, RevokedError, ValidationError
 
-from app.classify import classify_kind, load_icp_roots
+from app.classify import classify_kind, load_certs, load_icp_roots
 from app.models import SignatureKind, SignatureResult, SignatureStatus
 from app.safe_fetch import GuardedFetcherBackend
 
 WARN_NO_TIMESTAMP = "Sem carimbo do tempo: validada na data atual"
+WARN_TS_UNTRUSTED = "Carimbo do tempo não confiável: ignorado, validada na data atual"
 WARN_NON_ICP = "Cadeia fora da ICP-Brasil: identidade não verificada pela ICP"
 WARN_REVOCATION = "Revogação não verificada: LCR/OCSP inacessível ou bloqueada"
+
+# trust_problem_indic de "não chega a nenhuma raiz confiável" (cadeia fora da ICP-Brasil)
+_NO_TRUST_ANCHOR = {"NO_CERTIFICATE_CHAIN_FOUND", "CHAIN_CONSTRAINTS_FAILURE"}
+_EXPIRED = {"OUT_OF_BOUNDS_NO_POE", "OUT_OF_BOUNDS_NOT_REVOKED", "EXPIRED"}
 
 
 class PdfUnreadable(Exception):
     """PDF criptografado, corrompido ou que não é PDF."""
 
 
-def _load_roots(directory: Path) -> list[a_x509.Certificate]:
+def load_root_certs(directory: Path) -> list[a_x509.Certificate]:
     certs = []
     for path in sorted(Path(directory).glob("*")):
         if path.suffix.lower() not in (".crt", ".pem", ".cer"):
             continue
-        data = path.read_bytes()
-        try:
-            if b"-----BEGIN" in data:
-                from asn1crypto import pem
-                _, _, data = pem.unarmor(data)
-            certs.append(a_x509.Certificate.load(data))
-        except ValueError:
-            continue
+        for c in load_certs(path.read_bytes()):
+            certs.append(a_x509.Certificate.load(c.public_bytes(serialization.Encoding.DER)))
     return certs
 
 
@@ -46,7 +47,8 @@ def _timestamp_moment(sig):
     """Hora do carimbo do tempo embutido na assinatura (ou None)."""
     try:
         signer_info = sig.signed_data["signer_infos"][0]
-        attrs = next(iter(find_cms_attribute_iter(signer_info["unsigned_attrs"], "signature_time_stamp_token")))
+        attrs = next(iter(find_cms_attribute_iter(
+            signer_info["unsigned_attrs"], "signature_time_stamp_token")))
         token = attrs["content"]
         info = token["encap_content_info"]["content"].parsed
         return info["gen_time"].native
@@ -54,21 +56,18 @@ def _timestamp_moment(sig):
         return None
 
 
-def _ctx(roots, revocation_mode: str, timeout: int, moment=None) -> ValidationContext:
-    return ValidationContext(
+def _run(sig, roots, revocation_mode, timeout, moment=None):
+    """Valida no momento dado; em momento passado aceita LCR emitida depois dele."""
+    ctx = ValidationContext(
         trust_roots=roots, allow_fetching=True, revocation_mode=revocation_mode,
-        moment=moment, fetcher_backend=GuardedFetcherBackend(timeout))
+        moment=moment, retroactive_revinfo=moment is not None,
+        fetcher_backend=GuardedFetcherBackend(timeout))
+    return validate_pdf_signature(sig, ctx)
 
 
-def _validate(sig, roots, revocation_mode, timeout):
-    # com carimbo do tempo, a cadeia é validada no momento da assinatura
-    moment = _timestamp_moment(sig)
-    return validate_pdf_signature(sig, _ctx(roots, revocation_mode, timeout, moment))
-
-
-def _result(sig, status_obj, **kw) -> SignatureResult:
-    signed_at = status_obj.signer_reported_dt
-    cert = status_obj.signing_cert
+def _result(sig, signed_at=None, **kw) -> SignatureResult:
+    cert = sig.signer_cert
+    signed_at = signed_at or sig.self_reported_timestamp
     return SignatureResult(
         field_name=str(sig.field_name),  # str puro: o objeto PDF referencia o arquivo aberto
         signer=str(cert.subject.native.get("common_name") or cert.subject.human_friendly),
@@ -76,44 +75,79 @@ def _result(sig, status_obj, **kw) -> SignatureResult:
         **kw)
 
 
+def _join(*warnings: str | None) -> str | None:
+    parts = [w for w in warnings if w]
+    return ". ".join(parts) if parts else None
+
+
 def _validate_one(sig, roots, icp_fps, mode, timeout) -> SignatureResult:
-    soft = _validate(sig, roots, "soft-fail", timeout)
-    if not soft.intact:
-        return _result(sig, soft, status=SignatureStatus.INVALIDA,
-                       reason="Documento alterado após a assinatura")
-    if not soft.valid:
-        return _result(sig, soft, status=SignatureStatus.INVALIDA,
-                       reason="Assinatura criptograficamente inválida")
-    if soft.revoked:
-        return _result(sig, soft, status=SignatureStatus.INVALIDA,
-                       reason="Certificado revogado")
+    # 1. Carimbo do tempo: só vale se for íntegro, válido e emitido por TSA confiável.
+    moment, ts_warning = _timestamp_moment(sig), None
+    st = None
+    if moment is not None:
+        st = _run(sig, roots, "soft-fail", timeout, moment)
+        tv = st.timestamp_validity
+        if not (tv and tv.intact and tv.valid and tv.trusted):
+            moment, st, ts_warning = None, None, WARN_TS_UNTRUSTED
+    if st is None:
+        st = _run(sig, roots, "soft-fail", timeout)
+    has_ts = moment is not None
+    signed_at = moment if has_ts else None
 
-    no_ts = soft.timestamp_validity is None
-    if not soft.trusted:
-        warning = WARN_NON_ICP
-        if no_ts:
-            warning += ". " + WARN_NO_TIMESTAMP + " (certificado pode estar expirado)"
-        return _result(sig, soft, status=SignatureStatus.VALIDA,
-                       kind=SignatureKind.AVANCADA, warning=warning)
+    def res(status, **kw):
+        return _result(sig, signed_at, status=status, **kw)
 
-    kind = classify_kind(_fingerprint(soft.validation_path.first), icp_fps)
-    try:  # confirma a revogação em modo estrito
-        confirmed = _validate(sig, roots, "require", timeout).trusted
+    # 2. Integridade e alterações posteriores.
+    if not st.intact:
+        return res(SignatureStatus.INVALIDA, reason="Documento alterado após a assinatura")
+    if not st.valid:
+        return res(SignatureStatus.INVALIDA, reason="Assinatura criptograficamente inválida")
+    if st.modification_level == ModificationLevel.OTHER or st.docmdp_ok is False:
+        return res(SignatureStatus.INVALIDA, reason="Documento alterado após a assinatura")
+    if st.revoked:
+        return res(SignatureStatus.INVALIDA, reason="Certificado revogado")
+
+    # 3. Cadeia de confiança.
+    if not st.trusted:
+        indic = getattr(st.trust_problem_indic, "name", str(st.trust_problem_indic))
+        if indic in _NO_TRUST_ANCHOR:
+            return res(SignatureStatus.VALIDA, kind=SignatureKind.AVANCADA,
+                       warning=_join(WARN_NON_ICP, None if has_ts else WARN_NO_TIMESTAMP,
+                                     ts_warning))
+        if indic in _EXPIRED:
+            reason = "Certificado expirado"
+            if not has_ts:
+                reason += (" e sem carimbo do tempo confiável: não é possível comprovar a"
+                           " validade na data da assinatura")
+            return res(SignatureStatus.INVALIDA, reason=reason)
+        return res(SignatureStatus.INVALIDA,
+                   reason=f"Cadeia de certificação não pôde ser validada ({indic})")
+
+    kind = classify_kind(_fingerprint(st.validation_path.first), icp_fps)
+    base_warning = _join(None if has_ts else WARN_NO_TIMESTAMP, ts_warning)
+
+    # 4. Confirmação estrita da revogação (mesmo momento da validação).
+    try:
+        strict = _run(sig, roots, "require", timeout, moment)
+        if strict.revoked:
+            return res(SignatureStatus.INVALIDA, kind=kind, reason="Certificado revogado")
+        confirmed = strict.trusted
+    except RevokedError:
+        return res(SignatureStatus.INVALIDA, kind=kind, reason="Certificado revogado")
     except (ValidationError, PathError):
         confirmed = False
     if confirmed:
-        return _result(sig, soft, status=SignatureStatus.VALIDA, kind=kind,
-                       warning=WARN_NO_TIMESTAMP if no_ts else None)
+        return res(SignatureStatus.VALIDA, kind=kind, warning=base_warning)
     if mode == "require":
-        return _result(sig, soft, status=SignatureStatus.INVALIDA, kind=kind,
-                       reason="Revogação do certificado não pôde ser verificada")
-    return _result(sig, soft, status=SignatureStatus.VALIDA_REVOGACAO_NAO_VERIFICADA,
-                   kind=kind, warning=WARN_REVOCATION)
+        return res(SignatureStatus.INVALIDA, kind=kind,
+                   reason="Revogação do certificado não pôde ser verificada")
+    return res(SignatureStatus.VALIDA_REVOGACAO_NAO_VERIFICADA, kind=kind,
+               warning=_join(WARN_REVOCATION, base_warning))
 
 
 def validate_signatures(pdf_path: Path, icp_roots_dir: Path, revocation_mode: str = "soft-fail",
                         fetch_timeout_s: int = 10) -> list[SignatureResult]:
-    roots = _load_roots(icp_roots_dir)
+    roots = load_root_certs(icp_roots_dir)
     icp_fps = load_icp_roots(icp_roots_dir)
     try:
         with open(pdf_path, "rb") as fh:
@@ -121,9 +155,17 @@ def validate_signatures(pdf_path: Path, icp_roots_dir: Path, revocation_mode: st
             if reader.encrypted:
                 if reader.decrypt(b"").status == AuthStatus.FAILED:
                     raise PdfUnreadable("PDF protegido por senha")
-            sigs = list(reader.embedded_signatures)
-            return [_validate_one(s, roots, icp_fps, revocation_mode, fetch_timeout_s)
-                    for s in sigs]
+            sigs = list(reader.embedded_regular_signatures)  # ignora DocTimeStamp
+            results = []
+            for s in sigs:
+                try:
+                    results.append(_validate_one(s, roots, icp_fps, revocation_mode,
+                                                 fetch_timeout_s))
+                except Exception as e:  # uma assinatura ruim não descarta as demais
+                    results.append(_result(
+                        s, status=SignatureStatus.INVALIDA,
+                        reason=f"Falha ao validar a assinatura: {e}"))
+            return results
     except PdfUnreadable:
         raise
     except Exception as e:  # PdfReadError, ValueError, etc.

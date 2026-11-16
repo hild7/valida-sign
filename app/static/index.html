@@ -34,6 +34,7 @@
   .warn { background:var(--warnbg); color:var(--warn); } .none { background:var(--line); color:var(--muted); }
   small { color:var(--muted); display:block; }
   #msg { margin:12px 0; } #msg.err { color:var(--bad); }
+  #notices p { margin:8px 0; padding:8px 12px; border-radius:8px; background:var(--warnbg); color:var(--warn); }
 </style>
 </head>
 <body>
@@ -54,6 +55,7 @@
     <span id="count"></span>
   </div>
   <div id="msg" role="status"></div>
+  <div id="notices" role="alert"></div>
 
   <div class="scroll">
     <table id="tbl" hidden>
@@ -133,6 +135,7 @@ $('go').onclick = async () => {
     if (!res.ok) { const j = await res.json().catch(() => ({})); msg(j.detail || 'Erro ' + res.status, true); return; }
     store.set('token', $('token').value.trim());
     last = await res.json(); render(last.reports); msg('Concluído.');
+    $('notices').replaceChildren(...(last.notices || []).map(t => { const p = document.createElement('p'); p.textContent = t; return p; }));
     $('csv').disabled = $('xlsx').disabled = false;
   } catch (e) { msg('Falha de conexão com o servidor.', true); }
   finally { $('go').disabled = !files.length; }

@@ -9,7 +9,8 @@ externa só é usada para consultar LCR/OCSP (sem enviar o documento).
 
 ```bash
 # 1. Baixe as raízes ICP-Brasil (URL publicada pelo ITI em https://acraiz.icpbrasil.gov.br)
-python scripts/update_icp_roots.py --url <URL-do-pacote-de-certificados>
+python scripts/update_icp_roots.py --url <URL-https-do-pacote> --sha256 <impressão-digital-da-raiz>
+# (sem --sha256, o script só imprime as impressões digitais; confira com o ITI e rode de novo com --yes)
 
 # 2. Suba
 docker compose up -d --build
@@ -40,7 +41,9 @@ Exemplo para ligar o login: `VALIDA_AUTH_ENABLED=true VALIDA_AUTH_TOKENS='["meu-
 - **Qualificada:** a cadeia do certificado chega a uma raiz ICP-Brasil.
 - **Avançada:** documento íntegro, cadeia fora da ICP-Brasil (ex.: gov.br). Vem com aviso.
 - **Válida (revogação não verificada):** LCR/OCSP inacessível ou bloqueada.
-- **Sem carimbo do tempo:** validada na data atual; certificado vencido pode aparecer como avançada.
+- **Sem carimbo do tempo:** validada na data atual; certificado vencido sem carimbo confiável é **inválida** (não dá para provar que era válido ao assinar).
+- **Com carimbo do tempo confiável:** a cadeia é validada na data do carimbo (documentos antigos continuam válidos).
+- Carimbo de TSA fora das raízes é ignorado, com aviso.
 
 ## Desenvolvimento
 

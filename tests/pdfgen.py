@@ -92,3 +92,20 @@ def sign(pdf: bytes, cert: Cert, field_name="Sig1", timestamper=None) -> bytes:
         w, signers.PdfSignatureMetadata(field_name=field_name),
         signer=cert.signer(), timestamper=timestamper)
     return out.getvalue()
+
+
+def incremental_modify(pdf: bytes) -> bytes:
+    """Altera a página num update incremental DEPOIS da assinatura (fora do intervalo assinado)."""
+    w = IncrementalPdfFileWriter(io.BytesIO(pdf))
+    page = w.root["/Pages"]["/Kids"][0].get_object()
+    page["/Rotate"] = generic.NumberObject(90)
+    w.update_container(page)
+    out = io.BytesIO()
+    w.write(out)
+    return out.getvalue()
+
+
+def add_doc_timestamp(pdf: bytes, tsa: Cert, dt) -> bytes:
+    w = IncrementalPdfFileWriter(io.BytesIO(pdf))
+    out = signers.PdfTimeStamper(tsa.timestamper(dt)).timestamp_pdf(w, "sha256")
+    return out.getvalue()

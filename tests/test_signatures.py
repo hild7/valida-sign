@@ -1,8 +1,14 @@
+import datetime
+
 import pytest
 import requests
 
 from app.models import SignatureKind, SignatureStatus
 from app.signatures import PdfUnreadable, validate_signatures
+from tests.conftest import CRL_URL
+from tests.pdfgen import NOW, Cert, add_doc_timestamp, base_pdf, incremental_modify, sign
+
+DAY = datetime.timedelta(days=1)
 
 
 pytestmark = pytest.mark.usefixtures("crl_server")
@@ -50,12 +56,6 @@ def test_expired_cert_with_timestamp_validated_at_signing_time(
     assert not (r.warning and "carimbo" in r.warning)
 
 
-def test_expired_cert_without_timestamp_has_warning(signed_expired_cert_no_timestamp, roots_dir):
-    [r] = run(signed_expired_cert_no_timestamp, roots_dir)
-    assert r.status != SignatureStatus.INVALIDA
-    assert "carimbo" in r.warning
-
-
 def test_valid_without_timestamp_warns_current_date(signed_pdf, roots_dir):
     [r] = run(signed_pdf, roots_dir)
     assert "carimbo" in r.warning
@@ -89,3 +89,117 @@ def test_results_are_plain_serialisable(double_signed_pdf, roots_dir):
     for r in run(double_signed_pdf, roots_dir):
         assert type(r.field_name) is str and type(r.signer) is str
         json.dumps(asdict(r), default=str)
+
+
+# ---- correções da revisão final ----
+
+@pytest.fixture
+def tsa(ca):
+    return Cert("TSA", issuer=ca, not_before=NOW - 900 * DAY, days_valid=2000,
+                timestamping=True, crl_url=CRL_URL, use_rsa=True)
+
+
+@pytest.fixture
+def rogue_tsa():
+    """TSA fora das raízes confiáveis."""
+    return Cert("TSA Falsa", not_before=NOW - 900 * DAY, days_valid=2000,
+                timestamping=True, use_rsa=True)
+
+
+def leaf(ca, start_days_ago=100, days_valid=365, cn="Fulano"):
+    return Cert(cn, issuer=ca, not_before=NOW - start_days_ago * DAY,
+                days_valid=days_valid, crl_url=CRL_URL)
+
+
+def test_incremental_update_after_signing_is_invalida(write, ca, roots_dir):
+    pdf = incremental_modify(sign(base_pdf(), leaf(ca)))
+    [r] = run(write("inc.pdf", pdf), roots_dir)
+    assert r.status == SignatureStatus.INVALIDA
+    assert "alterado" in r.reason
+
+
+def test_forged_timestamp_on_expired_cert_is_not_valid(write, ca, rogue_tsa, roots_dir):
+    expired = leaf(ca, start_days_ago=800, days_valid=365)
+    pdf = sign(base_pdf(), expired, timestamper=rogue_tsa.timestamper(NOW - 600 * DAY))
+    [r] = run(write("forged.pdf", pdf), roots_dir)
+    assert r.status == SignatureStatus.INVALIDA
+    assert "expirado" in r.reason
+    assert "carimbo" in r.reason
+
+
+def test_forged_timestamp_cannot_hide_revocation(write, ca, crl_server, rogue_tsa, roots_dir):
+    cert = leaf(ca)
+    crl_server.revoke(cert, NOW - 50 * DAY)
+    pdf = sign(base_pdf(), cert, timestamper=rogue_tsa.timestamper(NOW - 80 * DAY))
+    [r] = run(write("forged_rev.pdf", pdf), roots_dir)
+    assert r.status == SignatureStatus.INVALIDA
+    assert "revogado" in r.reason
+
+
+def test_trusted_timestamp_older_than_crl_stays_qualificada(write, ca, tsa, roots_dir):
+    pdf = sign(base_pdf(), leaf(ca), timestamper=tsa.timestamper(NOW - 30 * DAY))
+    [r] = run(write("ts30.pdf", pdf), roots_dir)
+    assert r.status == SignatureStatus.VALIDA
+    assert r.kind == SignatureKind.QUALIFICADA
+    assert "fora da ICP" not in (r.warning or "")
+
+
+def test_revoked_before_trusted_timestamp_is_invalida(write, ca, tsa, crl_server, roots_dir):
+    cert = leaf(ca)
+    crl_server.revoke(cert, NOW - 50 * DAY)
+    pdf = sign(base_pdf(), cert, timestamper=tsa.timestamper(NOW - 10 * DAY))
+    [r] = run(write("rev_before.pdf", pdf), roots_dir)
+    assert r.status == SignatureStatus.INVALIDA
+    assert "revogado" in r.reason
+
+
+def test_revoked_after_trusted_timestamp_stays_valid(write, ca, tsa, crl_server, roots_dir):
+    cert = leaf(ca)
+    crl_server.revoke(cert, NOW - 50 * DAY)
+    pdf = sign(base_pdf(), cert, timestamper=tsa.timestamper(NOW - 80 * DAY))
+    [r] = run(write("rev_after.pdf", pdf), roots_dir)
+    assert r.status == SignatureStatus.VALIDA
+    assert r.kind == SignatureKind.QUALIFICADA
+
+
+def test_expired_cert_without_timestamp_is_invalida_with_reason(
+        signed_expired_cert_no_timestamp, roots_dir):
+    [r] = run(signed_expired_cert_no_timestamp, roots_dir)
+    assert r.status == SignatureStatus.INVALIDA
+    assert "expirado" in r.reason and "carimbo" in r.reason
+
+
+def test_not_yet_valid_cert_is_invalida(write, ca, roots_dir):
+    pdf = sign(base_pdf(), leaf(ca, start_days_ago=-10, days_valid=30))
+    [r] = run(write("future.pdf", pdf), roots_dir)
+    assert r.status == SignatureStatus.INVALIDA
+    assert r.kind is None or "fora da ICP" not in (r.warning or "")
+
+
+def test_document_timestamp_is_ignored_not_unreadable(write, ca, tsa, roots_dir):
+    pdf = add_doc_timestamp(sign(base_pdf(), leaf(ca)), tsa, NOW)
+    [r] = run(write("lta.pdf", pdf), roots_dir)
+    assert r.status == SignatureStatus.VALIDA
+    assert r.kind == SignatureKind.QUALIFICADA
+
+
+def test_revocation_seen_only_in_strict_pass_is_invalida(write, ca, crl_server, roots_dir):
+    cert = leaf(ca)
+    crl_server.revoke(cert, NOW - 5 * DAY)
+    crl_server.fail_first_n = 1  # 1ª busca (passe tolerante) falha; a seguinte traz a LCR
+    [r] = run(write("flaky.pdf", sign(base_pdf(), cert)), roots_dir)
+    assert r.status == SignatureStatus.INVALIDA
+    assert "revogado" in r.reason
+
+
+def test_multi_cert_pem_bundle_loads_all_roots(tmp_path, ca):
+    other = Cert("Outra Raiz")
+    d = tmp_path / "bundle"
+    d.mkdir()
+    (d / "all.pem").write_bytes(ca.pem + other.pem)
+    from app.classify import load_icp_roots
+    assert len(load_icp_roots(d)) == 2
+    pdf = tmp_path / "o.pdf"
+    pdf.write_bytes(sign(base_pdf(), Cert("Assina", issuer=other, crl_url=CRL_URL)))
+    [r] = run(pdf, d)  # só funciona se a 2ª raiz do bundle foi carregada
+    assert r.kind == SignatureKind.QUALIFICADA

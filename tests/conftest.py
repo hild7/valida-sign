@@ -20,22 +20,42 @@ class FakeResponse:
         self.content = content
 
 
+class CrlServer:
+    """LCR fake (emitida agora, como as reais) servida em CRL_URL, sem rede real."""
+
+    def __init__(self, ca):
+        self.ca = ca
+        self.revoked = []        # (serial, data de revogação)
+        self.fail_first_n = 0    # primeiras N buscas falham (rede instável)
+        self.calls = 0
+
+    def revoke(self, cert, when):
+        self.revoked.append((cert.cert.serial_number, when))
+
+    def _der(self):
+        now = datetime.datetime.now(datetime.timezone.utc)
+        b = (x509.CertificateRevocationListBuilder()
+             .issuer_name(self.ca.cert.subject)
+             .last_update(now - DAY).next_update(now + 30 * DAY))
+        for serial, when in self.revoked:
+            b = b.add_revoked_certificate(
+                x509.RevokedCertificateBuilder().serial_number(serial).revocation_date(when).build())
+        return b.sign(self.ca.key, hashes.SHA256()).public_bytes(serialization.Encoding.DER)
+
+    def get(self, url, **kw):
+        if url != CRL_URL:
+            raise AssertionError(f"conexão inesperada: {url}")
+        self.calls += 1
+        if self.calls <= self.fail_first_n:
+            raise requests.ConnectionError("rede fora do ar")
+        return FakeResponse(self._der())
+
+
 @pytest.fixture
 def crl_server(monkeypatch, ca):
-    """Serve uma LCR vazia assinada pela CA de teste em CRL_URL (sem rede real)."""
-    now = datetime.datetime.now(datetime.timezone.utc)
-    crl = (x509.CertificateRevocationListBuilder()
-           .issuer_name(ca.cert.subject).last_update(now - 800 * DAY)
-           .next_update(now + 3650 * DAY)
-           .sign(ca.key, hashes.SHA256()))
-    der = crl.public_bytes(serialization.Encoding.DER)
-
-    def fake_get(url, **kw):
-        if url == CRL_URL:
-            return FakeResponse(der)
-        raise AssertionError(f"conexão inesperada: {url}")
-
-    monkeypatch.setattr(requests, "get", fake_get)
+    server = CrlServer(ca)
+    monkeypatch.setattr(requests, "get", server.get)
+    return server
 
 
 @pytest.fixture(scope="session")

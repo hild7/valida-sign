@@ -7,13 +7,17 @@ from cryptography.hazmat.primitives import serialization
 from app.models import SignatureKind
 
 
-def _load_cert(data: bytes) -> x509.Certificate | None:
-    for loader in (x509.load_pem_x509_certificate, x509.load_der_x509_certificate):
+def load_certs(data: bytes) -> list[x509.Certificate]:
+    """Certificados de um arquivo: bundle PEM (vários), PEM único ou DER."""
+    if b"-----BEGIN CERTIFICATE-----" in data:
         try:
-            return loader(data)
+            return x509.load_pem_x509_certificates(data)
         except ValueError:
-            continue
-    return None
+            return []
+    try:
+        return [x509.load_der_x509_certificate(data)]
+    except ValueError:
+        return []
 
 
 def load_icp_roots(directory: Path) -> set[str]:
@@ -21,8 +25,7 @@ def load_icp_roots(directory: Path) -> set[str]:
     for path in sorted(Path(directory).glob("*")):
         if path.suffix.lower() not in (".crt", ".pem", ".cer"):
             continue
-        cert = _load_cert(path.read_bytes())
-        if cert is not None:
+        for cert in load_certs(path.read_bytes()):
             der = cert.public_bytes(serialization.Encoding.DER)
             roots.add(hashlib.sha256(der).hexdigest())
     return roots

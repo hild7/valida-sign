@@ -141,3 +141,17 @@ def test_healthz_and_index(client):
     assert c.get("/healthz").text == "ok"
     r = c.get("/")
     assert r.status_code == 200 and "<html" in r.text.lower()
+
+
+def test_no_notice_when_roots_loaded(client, unsigned_pdf):
+    r = client().post("/api/validate", files=up(("a.pdf", unsigned_pdf.read_bytes())))
+    assert r.json()["notices"] == []
+
+
+def test_notice_when_no_icp_roots_loaded(client, unsigned_pdf, tmp_path):
+    empty = tmp_path / "vazio"
+    empty.mkdir()
+    r = client(icp_roots_dir=str(empty)).post(
+        "/api/validate", files=up(("a.pdf", unsigned_pdf.read_bytes())))
+    [notice] = r.json()["notices"]
+    assert "ICP-Brasil" in notice and "avançada" in notice
