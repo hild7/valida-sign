@@ -37,3 +37,12 @@ def test_reads_certs_from_zip_and_pem_bundle(tmp_path):
 
 def test_garbage_input_is_ignored(tmp_path):
     assert mod.save_roots([b"lixo"], tmp_path) == []
+
+
+def test_reads_roots_from_pkcs7_p7b(tmp_path):
+    from cryptography.hazmat.primitives.serialization import pkcs7
+    root = Cert("Raiz P7B")
+    inter = Cert("Intermediaria P7B", issuer=root)
+    p7b = pkcs7.serialize_certificates([inter.cert, root.cert], serialization.Encoding.DER)
+    saved = mod.save_roots([p7b], tmp_path)
+    assert len(saved) == 1  # só a raiz autoassinada

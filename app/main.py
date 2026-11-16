@@ -28,7 +28,7 @@ def _validate_file(display_name: str, path: Path, settings: Settings) -> FileRep
         return FileReport(display_name, error="O arquivo não tem extensão .pdf")
     try:
         sigs = validate_signatures(path, settings.icp_roots_dir, settings.revocation_mode,
-                                   settings.fetch_timeout_s)
+                                   settings.fetch_timeout_s, settings.other_roots_dir)
     except PdfUnreadable as e:
         return FileReport(display_name, error=str(e))
     except Exception as e:  # falha inesperada num arquivo não derruba o lote

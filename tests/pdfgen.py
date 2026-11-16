@@ -35,7 +35,7 @@ def base_pdf(encrypt_with: str | None = None) -> bytes:
 
 class Cert:
     def __init__(self, cn, issuer: "Cert | None" = None, not_before=None,
-                 days_valid=365, crl_url=None, timestamping=False, use_rsa=False):
+                 days_valid=365, crl_url=None, timestamping=False, use_rsa=False, ca=False, non_repudiation=True):
         self.issuer = issuer
         self.key = (rsa.generate_private_key(65537, 2048) if use_rsa
                     else ec.generate_private_key(ec.SECP256R1()))
@@ -43,12 +43,12 @@ class Cert:
         nb = not_before or NOW - datetime.timedelta(days=1)
         signer_key = issuer.key if issuer else self.key
         issuer_name = issuer.cert.subject if issuer else name
-        is_ca = issuer is None
+        is_ca = issuer is None or ca
         b = (x509.CertificateBuilder().subject_name(name).issuer_name(issuer_name)
              .public_key(self.key.public_key()).serial_number(x509.random_serial_number())
              .not_valid_before(nb).not_valid_after(nb + datetime.timedelta(days=days_valid))
              .add_extension(x509.BasicConstraints(ca=is_ca, path_length=None), critical=True)
-             .add_extension(x509.KeyUsage(True, True, False, False, False, is_ca, is_ca,
+             .add_extension(x509.KeyUsage(True, non_repudiation or is_ca, False, False, False, is_ca, is_ca,
                                           False, False), critical=True))
         if timestamping:
             b = b.add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.TIME_STAMPING]),
@@ -71,26 +71,26 @@ class Cert:
                                      serialization.NoEncryption())
         return a_keys.PrivateKeyInfo.load(der)
 
-    def _registry(self):
+    def _registry(self, embed_issuer=True):
         reg = SimpleCertificateStore()
-        if self.issuer:
+        if self.issuer and embed_issuer:
             reg.register(self.issuer._asn1())
         return reg
 
-    def signer(self):
+    def signer(self, embed_issuer=True):
         return signers.SimpleSigner(signing_cert=self._asn1(), signing_key=self._asn1_key(),
-                                    cert_registry=self._registry())
+                                    cert_registry=self._registry(embed_issuer))
 
     def timestamper(self, fixed_dt):
         return DummyTimeStamper(tsa_cert=self._asn1(), tsa_key=self._asn1_key(),
                                 certs_to_embed=self._registry(), fixed_dt=fixed_dt)
 
 
-def sign(pdf: bytes, cert: Cert, field_name="Sig1", timestamper=None) -> bytes:
+def sign(pdf: bytes, cert: Cert, field_name="Sig1", timestamper=None, embed_issuer=True) -> bytes:
     w = IncrementalPdfFileWriter(io.BytesIO(pdf))
     out = signers.sign_pdf(
         w, signers.PdfSignatureMetadata(field_name=field_name),
-        signer=cert.signer(), timestamper=timestamper)
+        signer=cert.signer(embed_issuer), timestamper=timestamper)
     return out.getvalue()
 
 

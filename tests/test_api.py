@@ -155,3 +155,17 @@ def test_notice_when_no_icp_roots_loaded(client, unsigned_pdf, tmp_path):
         "/api/validate", files=up(("a.pdf", unsigned_pdf.read_bytes())))
     [notice] = r.json()["notices"]
     assert "ICP-Brasil" in notice and "avançada" in notice
+
+
+def test_other_roots_dir_is_wired_to_validation(client, write, tmp_path, crl_server):
+    from tests.conftest import CRL_URL
+    from tests.pdfgen import Cert, base_pdf, sign
+    gov = Cert("Raiz Gov Teste")
+    crl_server.add_issuer("http://93.184.216.34/gov.crl", gov)
+    other = tmp_path / "other2"
+    other.mkdir()
+    (other / "gov.crt").write_bytes(gov.pem)
+    pdf = sign(base_pdf(), Cert("Cidadao", issuer=gov, crl_url="http://93.184.216.34/gov.crl"))
+    r = client(other_roots_dir=str(other)).post("/api/validate", files=up(("g.pdf", pdf)))
+    [sig] = r.json()["reports"][0]["signatures"]
+    assert sig["kind"] == "AVANCADA" and "fora da ICP" not in (sig["warning"] or "")

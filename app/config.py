@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     max_concurrency: int = 4
     verapdf_bin: str = "verapdf"
     icp_roots_dir: Path = Path(__file__).parent / "trust" / "icp_brasil"
+    other_roots_dir: Path = Path(__file__).parent / "trust" / "other"
     revocation_mode: Literal["soft-fail", "require"] = "soft-fail"
 
 

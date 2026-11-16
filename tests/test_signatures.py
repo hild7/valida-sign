@@ -14,8 +14,8 @@ DAY = datetime.timedelta(days=1)
 pytestmark = pytest.mark.usefixtures("crl_server")
 
 
-def run(pdf, roots_dir, mode="soft-fail"):
-    return validate_signatures(pdf, roots_dir, mode, 2)
+def run(pdf, roots_dir, mode="soft-fail", other_dir=None):
+    return validate_signatures(pdf, roots_dir, mode, 2, other_dir)
 
 
 def test_unsigned_returns_empty(unsigned_pdf, roots_dir):
@@ -142,7 +142,7 @@ def test_certification_then_approval_signature_both_valid(write, ca, roots_dir):
     assert [r.status for r in rs] == [SignatureStatus.VALIDA, SignatureStatus.VALIDA]
 
 
-def test_sha1_signature_is_accepted_with_warning(write, ca, roots_dir):
+def test_sha1_signature_is_invalida_with_reason(write, ca, roots_dir):
     from pyhanko.sign import signers
     from pyhanko.pdf_utils.incremental_writer import IncrementalPdfFileWriter
     import io
@@ -151,9 +151,8 @@ def test_sha1_signature_is_accepted_with_warning(write, ca, roots_dir):
         IncrementalPdfFileWriter(io.BytesIO(base_pdf())),
         signers.PdfSignatureMetadata(field_name="Sig1", md_algorithm="sha1"), signer=c.signer())
     [r] = run(write("sha1.pdf", out.getvalue()), roots_dir)
-    assert r.status == SignatureStatus.VALIDA
-    assert r.kind == SignatureKind.QUALIFICADA
-    assert "SHA-1" in r.warning
+    assert r.status == SignatureStatus.INVALIDA
+    assert "SHA-1" in r.reason
 
 
 def test_forged_timestamp_on_expired_cert_is_not_valid(write, ca, rogue_tsa, roots_dir):
@@ -241,3 +240,78 @@ def test_multi_cert_pem_bundle_loads_all_roots(tmp_path, ca):
     pdf.write_bytes(sign(base_pdf(), Cert("Assina", issuer=other, crl_url=CRL_URL)))
     [r] = run(pdf, d)  # só funciona se a 2ª raiz do bundle foi carregada
     assert r.kind == SignatureKind.QUALIFICADA
+
+
+def test_chain_to_non_icp_trusted_root_is_avancada_without_icp_warning(
+        write, tmp_path, roots_dir, crl_server):
+    govbr_root = Cert("Raiz Gov Teste")
+    crl_server.add_issuer("http://93.184.216.34/gov.crl", govbr_root)
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "gov.crt").write_bytes(govbr_root.pem)
+    pdf = write("gov.pdf", sign(base_pdf(), Cert(
+        "Cidadao", issuer=govbr_root, crl_url="http://93.184.216.34/gov.crl")))
+    [r] = run(pdf, roots_dir, other_dir=other)
+    assert r.status == SignatureStatus.VALIDA
+    assert r.kind == SignatureKind.AVANCADA
+    assert "fora da ICP" not in (r.warning or "")
+
+
+def test_non_icp_chain_without_other_root_still_warns(write, roots_dir):
+    govbr_root = Cert("Raiz Gov Teste")
+    pdf = write("gov2.pdf", sign(base_pdf(), Cert("Cidadao", issuer=govbr_root, crl_url=CRL_URL)))
+    [r] = run(pdf, roots_dir)
+    assert r.kind == SignatureKind.AVANCADA and "fora da ICP" in r.warning
+
+
+def test_icp_root_stays_qualificada_when_other_dir_present(signed_pdf, roots_dir, tmp_path):
+    other = tmp_path / "other"
+    other.mkdir()
+    [r] = run(signed_pdf, roots_dir, other_dir=other)
+    assert r.kind == SignatureKind.QUALIFICADA
+
+
+def test_intermediates_in_other_dir_complete_the_chain(write, tmp_path, roots_dir, crl_server):
+    root = Cert("Raiz Gov Teste")
+    root_crl, inter_crl = "http://93.184.216.34/r.crl", "http://93.184.216.34/i.crl"
+    inter = Cert("Intermediaria Gov Teste", issuer=root, ca=True, crl_url=root_crl)
+    crl_server.add_issuer(root_crl, root)
+    crl_server.add_issuer(inter_crl, inter)
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "root.crt").write_bytes(root.pem)
+    (other / "inter.crt").write_bytes(inter.pem)
+    leaf_cert = Cert("Cidadao", issuer=inter, crl_url=inter_crl)
+    pdf = write("chain.pdf", sign(base_pdf(), leaf_cert, embed_issuer=False))  # PDF só com a folha
+    [r] = run(pdf, roots_dir, other_dir=other)
+    assert r.status == SignatureStatus.VALIDA
+    assert r.kind == SignatureKind.AVANCADA
+    assert "fora da ICP" not in (r.warning or "")
+
+
+def test_intermediate_in_dir_is_not_a_trust_anchor(write, tmp_path, roots_dir):
+    root = Cert("Raiz Desconhecida")
+    inter = Cert("Intermediaria", issuer=root, ca=True)
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "inter.crt").write_bytes(inter.pem)  # só a intermediária; sem a raiz
+    pdf = write("noanchor.pdf", sign(base_pdf(), Cert("X", issuer=inter), embed_issuer=False))
+    [r] = run(pdf, roots_dir, other_dir=other)
+    assert "fora da ICP" in r.warning  # sem raiz confiável, continua não verificada
+
+
+def test_cert_with_digital_signature_but_no_non_repudiation_is_accepted(
+        write, tmp_path, roots_dir, crl_server):
+    # certificados gov.br de assinatura avançada só trazem digitalSignature; o ITI os aprova
+    root = Cert("Raiz Gov Teste")
+    crl_server.add_issuer("http://93.184.216.34/gov.crl", root)
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "gov.crt").write_bytes(root.pem)
+    leaf_cert = Cert("Cidadao", issuer=root, crl_url="http://93.184.216.34/gov.crl",
+                     non_repudiation=False)
+    pdf = write("ds.pdf", sign(base_pdf(), leaf_cert))
+    [r] = run(pdf, roots_dir, other_dir=other)
+    assert r.status == SignatureStatus.VALIDA
+    assert r.kind == SignatureKind.AVANCADA
+    assert "fora da ICP" not in (r.warning or "")

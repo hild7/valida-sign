@@ -18,6 +18,7 @@ from pathlib import Path
 import requests
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.serialization import pkcs7
 
 DEFAULT_OUT = Path(__file__).parent.parent / "app" / "trust" / "icp_brasil"
 
@@ -37,6 +38,10 @@ def _certs_from_blob(data: bytes) -> list[x509.Certificate]:
             return []
     try:
         return [x509.load_der_x509_certificate(data)]
+    except ValueError:
+        pass
+    try:  # PKCS#7 (.p7b), ex.: cadeia do gov.br publicada pelo ITI
+        return pkcs7.load_der_pkcs7_certificates(data)
     except ValueError:
         return []
 

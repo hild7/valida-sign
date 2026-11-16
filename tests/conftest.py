@@ -25,6 +25,7 @@ class CrlServer:
 
     def __init__(self, ca):
         self.ca = ca
+        self.issuers = {CRL_URL: ca}  # url -> emissor da LCR servida nela
         self.revoked = []        # (serial, data de revogação)
         self.fail_first_n = 0    # primeiras N buscas falham (rede instável)
         self.calls = 0
@@ -32,23 +33,26 @@ class CrlServer:
     def revoke(self, cert, when):
         self.revoked.append((cert.cert.serial_number, when))
 
-    def _der(self):
+    def add_issuer(self, url, issuer):
+        self.issuers[url] = issuer
+
+    def _der(self, issuer):
         now = datetime.datetime.now(datetime.timezone.utc)
         b = (x509.CertificateRevocationListBuilder()
-             .issuer_name(self.ca.cert.subject)
+             .issuer_name(issuer.cert.subject)
              .last_update(now - DAY).next_update(now + 30 * DAY))
-        for serial, when in self.revoked:
+        for serial, when in (self.revoked if issuer is self.ca else []):
             b = b.add_revoked_certificate(
                 x509.RevokedCertificateBuilder().serial_number(serial).revocation_date(when).build())
-        return b.sign(self.ca.key, hashes.SHA256()).public_bytes(serialization.Encoding.DER)
+        return b.sign(issuer.key, hashes.SHA256()).public_bytes(serialization.Encoding.DER)
 
     def get(self, url, **kw):
-        if url != CRL_URL:
+        if url not in self.issuers:
             raise AssertionError(f"conexão inesperada: {url}")
         self.calls += 1
         if self.calls <= self.fail_first_n:
             raise requests.ConnectionError("rede fora do ar")
-        return FakeResponse(self._der())
+        return FakeResponse(self._der(self.issuers[url]))
 
 
 @pytest.fixture

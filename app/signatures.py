@@ -7,7 +7,7 @@ from pyhanko.pdf_utils.crypt import AuthStatus
 from pyhanko.pdf_utils.reader import PdfFileReader
 from pyhanko.sign.diff_analysis import ModificationLevel
 from pyhanko.sign.general import find_cms_attribute_iter
-from pyhanko.sign.validation import validate_pdf_signature
+from pyhanko.sign.validation import KeyUsageConstraints, validate_pdf_signature
 from pyhanko_certvalidator import ValidationContext
 from pyhanko_certvalidator.policy_decl import DEFAULT_WEAK_HASH_ALGOS, DisallowWeakAlgorithmsPolicy
 from pyhanko_certvalidator.errors import PathError, RevokedError, ValidationError
@@ -19,7 +19,6 @@ from app.safe_fetch import GuardedFetcherBackend
 WARN_NO_TIMESTAMP = "Sem carimbo do tempo: validada na data atual"
 WARN_TS_UNTRUSTED = "Carimbo do tempo não confiável: ignorado, validada na data atual"
 WARN_NON_ICP = "Cadeia fora da ICP-Brasil: identidade não verificada pela ICP"
-WARN_SHA1 = "Assinatura usa SHA-1 (algoritmo considerado fraco, comum em assinaturas ICP-Brasil antigas)"
 WARN_MODIFIED = ("Há alterações no documento após esta assinatura que a análise automática não "
                  "classificou como inofensivas (podem ser assinaturas posteriores de outra "
                  "ferramenta). A assinatura em si está íntegra; confira no validar.iti.gov.br")
@@ -34,14 +33,18 @@ class PdfUnreadable(Exception):
     """PDF criptografado, corrompido ou que não é PDF."""
 
 
-def load_root_certs(directory: Path) -> list[a_x509.Certificate]:
-    certs = []
+def load_trust_material(directory: Path | None) -> tuple[list, list]:
+    """(raízes, intermediárias) de um diretório: só certificados autoassinados são âncoras."""
+    roots, helpers = [], []
+    if directory is None or not Path(directory).is_dir():
+        return roots, helpers
     for path in sorted(Path(directory).glob("*")):
         if path.suffix.lower() not in (".crt", ".pem", ".cer"):
             continue
         for c in load_certs(path.read_bytes()):
-            certs.append(a_x509.Certificate.load(c.public_bytes(serialization.Encoding.DER)))
-    return certs
+            cert = a_x509.Certificate.load(c.public_bytes(serialization.Encoding.DER))
+            (roots if c.subject == c.issuer else helpers).append(cert)
+    return roots, helpers
 
 
 def _fingerprint(cert: a_x509.Certificate) -> str:
@@ -66,14 +69,21 @@ _POLICY = DisallowWeakAlgorithmsPolicy(
     weak_hash_algos=frozenset(DEFAULT_WEAK_HASH_ALGOS) - {"sha1"})
 
 
-def _run(sig, roots, revocation_mode, timeout, moment=None):
+# Certificados gov.br de assinatura avançada só trazem digitalSignature (sem nonRepudiation);
+# o validador do ITI os aprova, então aceitamos qualquer um dos dois usos.
+_KEY_USAGE = KeyUsageConstraints(
+    key_usage={"non_repudiation", "digital_signature"}, match_all_key_usages=False)
+
+
+def _run(sig, trust, revocation_mode, timeout, moment=None):
     """Valida no momento dado; em momento passado aceita LCR emitida depois dele."""
     ctx = ValidationContext(
-        trust_roots=roots, allow_fetching=True, revocation_mode=revocation_mode,
+        trust_roots=trust[0], other_certs=trust[1], allow_fetching=True,
+        revocation_mode=revocation_mode,
         moment=moment, retroactive_revinfo=moment is not None,
         algorithm_usage_policy=_POLICY,
         fetcher_backend=GuardedFetcherBackend(timeout))
-    return validate_pdf_signature(sig, ctx)
+    return validate_pdf_signature(sig, ctx, key_usage_settings=_KEY_USAGE)
 
 
 def _result(sig, signed_at=None, **kw) -> SignatureResult:
@@ -92,11 +102,9 @@ def _join(*warnings: str | None) -> str | None:
 
 
 def _validate_one(sig, roots, icp_fps, mode, timeout) -> SignatureResult:
-    flags = {"modified": False, "sha1": False}
+    flags = {"modified": False}
     result = _validate_core(sig, roots, icp_fps, mode, timeout, flags)
-    modified, sha1 = flags["modified"], flags["sha1"]
-    if sha1 and result.status != SignatureStatus.INVALIDA:
-        result.warning = _join(result.warning, WARN_SHA1)
+    modified = flags["modified"]
     if modified and result.status != SignatureStatus.INVALIDA:
         result.warning = _join(result.warning, WARN_MODIFIED)
         if result.status == SignatureStatus.VALIDA:
@@ -128,7 +136,10 @@ def _validate_core(sig, roots, icp_fps, mode, timeout, flags):
         return res(SignatureStatus.INVALIDA, reason="Assinatura criptograficamente inválida")
     flags["modified"] = (st.modification_level == ModificationLevel.OTHER
                          or st.docmdp_ok is False)
-    flags["sha1"] = st.md_algorithm == "sha1"
+    if st.md_algorithm == "sha1":
+        return res(SignatureStatus.INVALIDA,
+                   reason="Resumo criptográfico SHA-1 não é aceito (o validador do ITI reprova "
+                          "assinaturas com SHA-1)")
     if st.revoked:
         return res(SignatureStatus.INVALIDA, reason="Certificado revogado")
 
@@ -171,8 +182,13 @@ def _validate_core(sig, roots, icp_fps, mode, timeout, flags):
 
 
 def validate_signatures(pdf_path: Path, icp_roots_dir: Path, revocation_mode: str = "soft-fail",
-                        fetch_timeout_s: int = 10) -> list[SignatureResult]:
-    roots = load_root_certs(icp_roots_dir)
+                        fetch_timeout_s: int = 10,
+                        other_roots_dir: Path | None = None) -> list[SignatureResult]:
+    """Raízes ICP-Brasil => qualificada. Raízes de other_roots_dir (ex.: gov.br) são confiáveis
+    para a cadeia, mas a assinatura continua avançada."""
+    icp_roots, icp_helpers = load_trust_material(icp_roots_dir)
+    other_roots, other_helpers = load_trust_material(other_roots_dir)
+    roots = (icp_roots + other_roots, icp_helpers + other_helpers)
     icp_fps = load_icp_roots(icp_roots_dir)
     try:
         with open(pdf_path, "rb") as fh:

@@ -16,4 +16,5 @@ services:
     volumes:
       # Raízes ICP-Brasil fora da imagem: atualizar não exige rebuild
       - ./app/trust/icp_brasil:/app/app/trust/icp_brasil:ro
+      - ./app/trust/other:/app/app/trust/other:ro
     restart: unless-stopped

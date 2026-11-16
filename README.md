@@ -32,14 +32,17 @@ como "avançada" (nenhuma cadeia chega a uma raiz ICP-Brasil).
 | `VALIDA_FETCH_TIMEOUT_S` | `10` | Timeout de consulta LCR/OCSP |
 | `VALIDA_REVOCATION_MODE` | `soft-fail` | `require`: revogação não confirmada = inválida |
 | `VALIDA_VERAPDF_BIN` | `verapdf` | Caminho do veraPDF |
-| `VALIDA_ICP_ROOTS_DIR` | `app/trust/icp_brasil` | Diretório das raízes |
+| `VALIDA_ICP_ROOTS_DIR` | `app/trust/icp_brasil` | Raízes ICP-Brasil (cadeia que chega aqui = qualificada) |
+| `VALIDA_OTHER_ROOTS_DIR` | `app/trust/other` | Raízes confiáveis fora da ICP (ex.: gov.br): cadeia verificada, assinatura continua avançada. Certificados não autoassinados nesta pasta servem só para completar a cadeia |
 
 Exemplo para ligar o login: `VALIDA_AUTH_ENABLED=true VALIDA_AUTH_TOKENS='["meu-token"]'`.
 
 ## Como ler o resultado
 
 - **Qualificada:** a cadeia do certificado chega a uma raiz ICP-Brasil.
-- **Avançada:** documento íntegro, cadeia fora da ICP-Brasil (ex.: gov.br). Vem com aviso.
+- **Avançada:** documento íntegro e cadeia que chega a uma raiz confiável fora da ICP-Brasil (ex.: gov.br, cadeia incluída em `app/trust/other`). Se a cadeia não chega a nenhuma raiz conhecida, vem com o aviso "Cadeia fora da ICP-Brasil".
+- **SHA-1:** assinatura com resumo SHA-1 é **inválida** (o validador do ITI reprova).
+- **Válida (alterações posteriores):** a assinatura está íntegra, mas o documento mudou depois dela de um jeito que a análise automática não classifica como inofensivo (comum quando outra ferramenta assina em seguida). Confira no validar.iti.gov.br.
 - **Válida (revogação não verificada):** LCR/OCSP inacessível ou bloqueada.
 - **Sem carimbo do tempo:** validada na data atual; certificado vencido sem carimbo confiável é **inválida** (não dá para provar que era válido ao assinar).
 - **Com carimbo do tempo confiável:** a cadeia é validada na data do carimbo (documentos antigos continuam válidos).
