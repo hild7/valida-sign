@@ -23,3 +23,11 @@ def test_env_override(monkeypatch):
 
 def test_get_settings_is_cached():
     assert get_settings() is get_settings()
+
+
+def test_paths_defaults(monkeypatch):
+    monkeypatch.delenv("VALIDA_VERAPDF_BIN", raising=False)
+    monkeypatch.delenv("VALIDA_ICP_ROOTS_DIR", raising=False)
+    s = Settings(_env_file=None)
+    assert s.verapdf_bin == "verapdf"
+    assert s.icp_roots_dir.name == "icp_brasil"

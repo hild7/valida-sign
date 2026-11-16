@@ -81,3 +81,11 @@ def test_encrypted_raises_pdf_unreadable(encrypted_pdf, roots_dir):
 def test_fake_pdf_raises_pdf_unreadable(fake_pdf, roots_dir):
     with pytest.raises(PdfUnreadable):
         run(fake_pdf, roots_dir)
+
+
+def test_results_are_plain_serialisable(double_signed_pdf, roots_dir):
+    import json
+    from dataclasses import asdict
+    for r in run(double_signed_pdf, roots_dir):
+        assert type(r.field_name) is str and type(r.signer) is str
+        json.dumps(asdict(r), default=str)

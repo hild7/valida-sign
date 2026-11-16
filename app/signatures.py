@@ -70,8 +70,8 @@ def _result(sig, status_obj, **kw) -> SignatureResult:
     signed_at = status_obj.signer_reported_dt
     cert = status_obj.signing_cert
     return SignatureResult(
-        field_name=sig.field_name,
-        signer=cert.subject.native.get("common_name") or cert.subject.human_friendly,
+        field_name=str(sig.field_name),  # str puro: o objeto PDF referencia o arquivo aberto
+        signer=str(cert.subject.native.get("common_name") or cert.subject.human_friendly),
         signed_at=signed_at.isoformat() if signed_at else None,
         **kw)
 

@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -13,6 +14,8 @@ class Settings(BaseSettings):
     max_file_size_mb: int = 100
     fetch_timeout_s: int = 10
     max_concurrency: int = 4
+    verapdf_bin: str = "verapdf"
+    icp_roots_dir: Path = Path(__file__).parent / "trust" / "icp_brasil"
     revocation_mode: Literal["soft-fail", "require"] = "soft-fail"
 
 
