@@ -86,3 +86,11 @@ http:
   `VALIDA_AUTH_ENABLED=true` e `VALIDA_AUTH_TOKENS=["token-longo-e-aleatorio"]`. De preferência proteja também com Cloudflare Access.
 - **Limites do Cloudflare:** corpo máx. de 100 MB (plano gratuito; por isso o padrão é 90 MB por lote) e 100 s de espera por resposta (erro 524). Lotes com muitas assinaturas e LCR lenta podem passar disso; nesse caso envie menos arquivos por vez.
 - **Firewall:** libere a porta 18642 só para o IP do Traefik.
+
+## Implantar / atualizar na LXC
+
+```
+cp .env.example .env && chmod 600 .env   # preencha (só na primeira vez)
+./deploy.sh              # lista os tags
+./deploy.sh v0.1.0       # implanta o tag (rodar de novo com outro tag atualiza ou reverte)
+```
