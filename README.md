@@ -1,0 +1,52 @@
+# valida-sign
+
+Aplicação web interna que valida lotes de PDFs: assinatura digital (válida/inválida,
+**qualificada** ou **avançada**) e conformidade **PDF/A**, com relatório em CSV/XLSX.
+Os PDFs são processados em pasta temporária e apagados ao fim da requisição; a rede
+externa só é usada para consultar LCR/OCSP (sem enviar o documento).
+
+## Subir
+
+```bash
+# 1. Baixe as raízes ICP-Brasil (URL publicada pelo ITI em https://acraiz.icpbrasil.gov.br)
+python scripts/update_icp_roots.py --url <URL-do-pacote-de-certificados>
+
+# 2. Suba
+docker compose up -d --build
+curl localhost:8000/healthz    # ok
+```
+
+Abra `http://<servidor>:8000`. Sem raízes em `app/trust/icp_brasil/`, toda assinatura sai
+como "avançada" (nenhuma cadeia chega a uma raiz ICP-Brasil).
+
+## Configuração (variáveis `VALIDA_*`)
+
+| Variável | Padrão | O que faz |
+|---|---|---|
+| `VALIDA_AUTH_ENABLED` | `false` | Liga o login por token (`Authorization: Bearer <token>`) |
+| `VALIDA_AUTH_TOKENS` | `[]` | Lista JSON de tokens aceitos |
+| `VALIDA_MAX_FILES_PER_BATCH` | `50` | Máx. de arquivos por lote |
+| `VALIDA_MAX_FILE_SIZE_MB` | `100` | Máx. por arquivo |
+| `VALIDA_MAX_CONCURRENCY` | `4` | Arquivos validados em paralelo |
+| `VALIDA_FETCH_TIMEOUT_S` | `10` | Timeout de consulta LCR/OCSP |
+| `VALIDA_REVOCATION_MODE` | `soft-fail` | `require`: revogação não confirmada = inválida |
+| `VALIDA_VERAPDF_BIN` | `verapdf` | Caminho do veraPDF |
+| `VALIDA_ICP_ROOTS_DIR` | `app/trust/icp_brasil` | Diretório das raízes |
+
+Exemplo para ligar o login: `VALIDA_AUTH_ENABLED=true VALIDA_AUTH_TOKENS='["meu-token"]'`.
+
+## Como ler o resultado
+
+- **Qualificada:** a cadeia do certificado chega a uma raiz ICP-Brasil.
+- **Avançada:** documento íntegro, cadeia fora da ICP-Brasil (ex.: gov.br). Vem com aviso.
+- **Válida (revogação não verificada):** LCR/OCSP inacessível ou bloqueada.
+- **Sem carimbo do tempo:** validada na data atual; certificado vencido pode aparecer como avançada.
+
+## Desenvolvimento
+
+```bash
+python -m venv .venv && .venv/Scripts/pip install -e ".[dev]"
+.venv/Scripts/python -m pytest
+```
+
+Testes de PDF/A com o binário real são ignorados se o veraPDF não estiver instalado.

@@ -1,0 +1,19 @@
+services:
+  valida-sign:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      # Login (desligado por padrão). Para ligar: VALIDA_AUTH_ENABLED=true e tokens.
+      VALIDA_AUTH_ENABLED: "false"
+      VALIDA_AUTH_TOKENS: '[]'
+      # Limites por lote
+      VALIDA_MAX_FILES_PER_BATCH: "50"
+      VALIDA_MAX_FILE_SIZE_MB: "100"
+      VALIDA_MAX_CONCURRENCY: "4"
+      VALIDA_FETCH_TIMEOUT_S: "10"
+      VALIDA_REVOCATION_MODE: "soft-fail"   # ou "require"
+    volumes:
+      # Raízes ICP-Brasil fora da imagem: atualizar não exige rebuild
+      - ./app/trust/icp_brasil:/app/app/trust/icp_brasil:ro
+    restart: unless-stopped
