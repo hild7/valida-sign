@@ -111,11 +111,49 @@ def leaf(ca, start_days_ago=100, days_valid=365, cn="Fulano"):
                 days_valid=days_valid, crl_url=CRL_URL)
 
 
-def test_incremental_update_after_signing_is_invalida(write, ca, roots_dir):
+def test_incremental_update_after_signing_is_flagged(write, ca, roots_dir):
+    # Ferramentas reais (ex.: gov.br) fazem atualizações incrementais legítimas que a análise
+    # automática não consegue classificar; a assinatura segue criptograficamente válida.
     pdf = incremental_modify(sign(base_pdf(), leaf(ca)))
     [r] = run(write("inc.pdf", pdf), roots_dir)
+    assert r.status == SignatureStatus.VALIDA_COM_ALTERACOES_POSTERIORES
+    assert r.kind == SignatureKind.QUALIFICADA
+    assert "alterações" in r.warning
+
+
+def test_bytes_changed_inside_signed_range_stays_invalida(tampered_pdf, roots_dir):
+    [r] = run(tampered_pdf, roots_dir)
     assert r.status == SignatureStatus.INVALIDA
-    assert "alterado" in r.reason
+
+
+def test_certification_then_approval_signature_both_valid(write, ca, roots_dir):
+    from pyhanko.sign import fields, signers
+    from pyhanko.pdf_utils.incremental_writer import IncrementalPdfFileWriter
+    import io
+    first = Cert("Certifica", issuer=ca, crl_url=CRL_URL)
+    w = IncrementalPdfFileWriter(io.BytesIO(base_pdf()))
+    fields.append_signature_field(w, fields.SigFieldSpec("S1"))
+    fields.append_signature_field(w, fields.SigFieldSpec("S2"))
+    meta = signers.PdfSignatureMetadata(
+        field_name="S1", certify=True, docmdp_permissions=fields.MDPPerm.FILL_FORMS)
+    out = signers.sign_pdf(w, meta, signer=first.signer())
+    pdf = sign(out.getvalue(), Cert("Aprova", issuer=ca, crl_url=CRL_URL), field_name="S2")
+    rs = run(write("cert_then_approve.pdf", pdf), roots_dir)
+    assert [r.status for r in rs] == [SignatureStatus.VALIDA, SignatureStatus.VALIDA]
+
+
+def test_sha1_signature_is_accepted_with_warning(write, ca, roots_dir):
+    from pyhanko.sign import signers
+    from pyhanko.pdf_utils.incremental_writer import IncrementalPdfFileWriter
+    import io
+    c = Cert("Legado", issuer=ca, crl_url=CRL_URL)
+    out = signers.sign_pdf(
+        IncrementalPdfFileWriter(io.BytesIO(base_pdf())),
+        signers.PdfSignatureMetadata(field_name="Sig1", md_algorithm="sha1"), signer=c.signer())
+    [r] = run(write("sha1.pdf", out.getvalue()), roots_dir)
+    assert r.status == SignatureStatus.VALIDA
+    assert r.kind == SignatureKind.QUALIFICADA
+    assert "SHA-1" in r.warning
 
 
 def test_forged_timestamp_on_expired_cert_is_not_valid(write, ca, rogue_tsa, roots_dir):

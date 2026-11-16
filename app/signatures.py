@@ -9,6 +9,7 @@ from pyhanko.sign.diff_analysis import ModificationLevel
 from pyhanko.sign.general import find_cms_attribute_iter
 from pyhanko.sign.validation import validate_pdf_signature
 from pyhanko_certvalidator import ValidationContext
+from pyhanko_certvalidator.policy_decl import DEFAULT_WEAK_HASH_ALGOS, DisallowWeakAlgorithmsPolicy
 from pyhanko_certvalidator.errors import PathError, RevokedError, ValidationError
 
 from app.classify import classify_kind, load_certs, load_icp_roots
@@ -18,6 +19,10 @@ from app.safe_fetch import GuardedFetcherBackend
 WARN_NO_TIMESTAMP = "Sem carimbo do tempo: validada na data atual"
 WARN_TS_UNTRUSTED = "Carimbo do tempo não confiável: ignorado, validada na data atual"
 WARN_NON_ICP = "Cadeia fora da ICP-Brasil: identidade não verificada pela ICP"
+WARN_SHA1 = "Assinatura usa SHA-1 (algoritmo considerado fraco, comum em assinaturas ICP-Brasil antigas)"
+WARN_MODIFIED = ("Há alterações no documento após esta assinatura que a análise automática não "
+                 "classificou como inofensivas (podem ser assinaturas posteriores de outra "
+                 "ferramenta). A assinatura em si está íntegra; confira no validar.iti.gov.br")
 WARN_REVOCATION = "Revogação não verificada: LCR/OCSP inacessível ou bloqueada"
 
 # trust_problem_indic de "não chega a nenhuma raiz confiável" (cadeia fora da ICP-Brasil)
@@ -56,11 +61,17 @@ def _timestamp_moment(sig):
         return None
 
 
+# SHA-1 é aceito (comum em ICP-Brasil legado), mas gera aviso; MD2/MD5 continuam proibidos.
+_POLICY = DisallowWeakAlgorithmsPolicy(
+    weak_hash_algos=frozenset(DEFAULT_WEAK_HASH_ALGOS) - {"sha1"})
+
+
 def _run(sig, roots, revocation_mode, timeout, moment=None):
     """Valida no momento dado; em momento passado aceita LCR emitida depois dele."""
     ctx = ValidationContext(
         trust_roots=roots, allow_fetching=True, revocation_mode=revocation_mode,
         moment=moment, retroactive_revinfo=moment is not None,
+        algorithm_usage_policy=_POLICY,
         fetcher_backend=GuardedFetcherBackend(timeout))
     return validate_pdf_signature(sig, ctx)
 
@@ -81,6 +92,19 @@ def _join(*warnings: str | None) -> str | None:
 
 
 def _validate_one(sig, roots, icp_fps, mode, timeout) -> SignatureResult:
+    flags = {"modified": False, "sha1": False}
+    result = _validate_core(sig, roots, icp_fps, mode, timeout, flags)
+    modified, sha1 = flags["modified"], flags["sha1"]
+    if sha1 and result.status != SignatureStatus.INVALIDA:
+        result.warning = _join(result.warning, WARN_SHA1)
+    if modified and result.status != SignatureStatus.INVALIDA:
+        result.warning = _join(result.warning, WARN_MODIFIED)
+        if result.status == SignatureStatus.VALIDA:
+            result.status = SignatureStatus.VALIDA_COM_ALTERACOES_POSTERIORES
+    return result
+
+
+def _validate_core(sig, roots, icp_fps, mode, timeout, flags):
     # 1. Carimbo do tempo: só vale se for íntegro, válido e emitido por TSA confiável.
     moment, ts_warning = _timestamp_moment(sig), None
     st = None
@@ -102,8 +126,9 @@ def _validate_one(sig, roots, icp_fps, mode, timeout) -> SignatureResult:
         return res(SignatureStatus.INVALIDA, reason="Documento alterado após a assinatura")
     if not st.valid:
         return res(SignatureStatus.INVALIDA, reason="Assinatura criptograficamente inválida")
-    if st.modification_level == ModificationLevel.OTHER or st.docmdp_ok is False:
-        return res(SignatureStatus.INVALIDA, reason="Documento alterado após a assinatura")
+    flags["modified"] = (st.modification_level == ModificationLevel.OTHER
+                         or st.docmdp_ok is False)
+    flags["sha1"] = st.md_algorithm == "sha1"
     if st.revoked:
         return res(SignatureStatus.INVALIDA, reason="Certificado revogado")
 
