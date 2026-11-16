@@ -1,6 +1,9 @@
 services:
   valida-sign:
-    build: .
+    build:
+      context: .
+      args:
+        VERAPDF_SHA256: ${VERAPDF_SHA256:?informe o SHA-256 do instalador do veraPDF}
     ports:
       - "8000:8000"
     environment:
@@ -10,6 +13,7 @@ services:
       # Limites por lote
       VALIDA_MAX_FILES_PER_BATCH: "50"
       VALIDA_MAX_FILE_SIZE_MB: "100"
+      VALIDA_MAX_BATCH_SIZE_MB: "500"
       VALIDA_MAX_CONCURRENCY: "4"
       VALIDA_FETCH_TIMEOUT_S: "10"
       VALIDA_REVOCATION_MODE: "soft-fail"   # ou "require"

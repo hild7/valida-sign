@@ -2,6 +2,9 @@ FROM python:3.12-slim
 
 # veraPDF (validação PDF/A). Se a URL padrão mudar, passe --build-arg VERAPDF_URL=...
 ARG VERAPDF_URL=https://software.verapdf.org/rel/1.26/verapdf-greenfield-1.26.2-installer.zip
+# SHA-256 do instalador (obrigatório): calcule com `sha256sum` do arquivo baixado do site oficial
+# e passe com --build-arg VERAPDF_SHA256=<hash>
+ARG VERAPDF_SHA256
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends default-jre-headless curl unzip \

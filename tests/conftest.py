@@ -19,6 +19,10 @@ class FakeResponse:
     def __init__(self, content):
         self.content = content
 
+    def iter_content(self, chunk_size=65536):
+        for i in range(0, len(self.content), chunk_size):
+            yield self.content[i:i + chunk_size]
+
 
 class CrlServer:
     """LCR fake (emitida agora, como as reais) servida em CRL_URL, sem rede real."""
@@ -53,6 +57,14 @@ class CrlServer:
         if self.calls <= self.fail_first_n:
             raise requests.ConnectionError("rede fora do ar")
         return FakeResponse(self._der(self.issuers[url]))
+
+
+@pytest.fixture(autouse=True)
+def _fresh_fetch_cache():
+    from app import safe_fetch
+    safe_fetch.clear_cache()
+    yield
+    safe_fetch.clear_cache()
 
 
 @pytest.fixture

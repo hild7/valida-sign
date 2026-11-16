@@ -29,6 +29,8 @@ def check_pdfa(pdf_path: Path, verapdf_bin: str = "verapdf") -> PdfaResult:
             capture_output=True, text=True, timeout=TIMEOUT_S)
     except FileNotFoundError:
         return PdfaResult(False, error="veraPDF não encontrado no servidor")
+    except OSError:
+        return PdfaResult(False, error="veraPDF não pôde ser executado no servidor")
     except subprocess.TimeoutExpired:
         return PdfaResult(False, error="veraPDF excedeu o tempo limite")
     return parse_verapdf_xml(proc.stdout)

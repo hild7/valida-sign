@@ -3,8 +3,10 @@ name = "valida-sign"
 version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
-  "fastapi", "uvicorn", "pyhanko", "pyhanko-certvalidator", "openpyxl",
-  "pydantic-settings", "python-multipart", "cryptography", "requests",
+  # versões fixadas: o código usa internals do pyHanko/certvalidator (fetchers); atualize com testes
+  "fastapi==0.163.1", "uvicorn==0.54.0", "pyhanko==0.38.1", "pyhanko-certvalidator==0.33.0",
+  "openpyxl==3.1.5", "pydantic-settings==2.16.3", "python-multipart==0.0.34",
+  "cryptography==50.0.2", "requests==2.34.2",
 ]
 
 [project.optional-dependencies]

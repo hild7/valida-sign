@@ -1,5 +1,6 @@
 import csv
 import io
+import re
 
 import openpyxl
 
@@ -17,9 +18,13 @@ _STATUS = {
 _KIND = {SignatureKind.QUALIFICADA: "Qualificada", SignatureKind.AVANCADA: "Avançada"}
 
 
+_ILLEGAL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+MAX_CELL = 32000  # limite do Excel: 32767
+
+
 def _safe(value) -> str:
     """Neutraliza injeção de fórmula em planilhas."""
-    text = "" if value is None else str(value)
+    text = "" if value is None else _ILLEGAL.sub("", str(value))[:MAX_CELL]
     return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
 
 

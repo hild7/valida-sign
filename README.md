@@ -13,7 +13,8 @@ python scripts/update_icp_roots.py --url <URL-https-do-pacote> --sha256 <impress
 # (sem --sha256, o script só imprime as impressões digitais; confira com o ITI e rode de novo com --yes)
 
 # 2. Suba
-docker compose up -d --build
+# informe o SHA-256 do instalador do veraPDF (conferido no site oficial)
+VERAPDF_SHA256=<hash> docker compose up -d --build
 curl localhost:8000/healthz    # ok
 ```
 
@@ -28,6 +29,7 @@ como "avançada" (nenhuma cadeia chega a uma raiz ICP-Brasil).
 | `VALIDA_AUTH_TOKENS` | `[]` | Lista JSON de tokens aceitos |
 | `VALIDA_MAX_FILES_PER_BATCH` | `50` | Máx. de arquivos por lote |
 | `VALIDA_MAX_FILE_SIZE_MB` | `100` | Máx. por arquivo |
+| `VALIDA_MAX_BATCH_SIZE_MB` | `500` | Máx. do lote inteiro (checado pelo Content-Length antes de ler o corpo) |
 | `VALIDA_MAX_CONCURRENCY` | `4` | Arquivos validados em paralelo |
 | `VALIDA_FETCH_TIMEOUT_S` | `10` | Timeout de consulta LCR/OCSP |
 | `VALIDA_REVOCATION_MODE` | `soft-fail` | `require`: revogação não confirmada = inválida |
@@ -36,6 +38,8 @@ como "avançada" (nenhuma cadeia chega a uma raiz ICP-Brasil).
 | `VALIDA_OTHER_ROOTS_DIR` | `app/trust/other` | Raízes confiáveis fora da ICP (ex.: gov.br): cadeia verificada, assinatura continua avançada. Certificados não autoassinados nesta pasta servem só para completar a cadeia |
 
 Exemplo para ligar o login: `VALIDA_AUTH_ENABLED=true VALIDA_AUTH_TOKENS='["meu-token"]'`.
+
+**Segurança:** o login vem desligado (uso em rede interna) e a aplicação registra um aviso ao iniciar. Se a porta for acessível a quem não deve usar, ligue `VALIDA_AUTH_ENABLED`. Respostas de LCR/OCSP ficam em cache por 10 minutos.
 
 ## Como ler o resultado
 

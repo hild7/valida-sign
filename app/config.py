@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     auth_tokens: list[str] = []
     max_files_per_batch: int = 50
     max_file_size_mb: int = 100
+    max_batch_size_mb: int = 500
     fetch_timeout_s: int = 10
     max_concurrency: int = 4
     verapdf_bin: str = "verapdf"

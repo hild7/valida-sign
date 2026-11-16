@@ -1,4 +1,5 @@
 import hashlib
+import logging
 from pathlib import Path
 
 from asn1crypto import x509 as a_x509
@@ -12,7 +13,7 @@ from pyhanko_certvalidator import ValidationContext
 from pyhanko_certvalidator.policy_decl import DEFAULT_WEAK_HASH_ALGOS, DisallowWeakAlgorithmsPolicy
 from pyhanko_certvalidator.errors import PathError, RevokedError, ValidationError
 
-from app.classify import classify_kind, load_certs, load_icp_roots
+from app.classify import classify_kind, dir_signature, load_certs, load_icp_roots
 from app.models import SignatureKind, SignatureResult, SignatureStatus
 from app.safe_fetch import GuardedFetcherBackend
 
@@ -30,22 +31,35 @@ _NO_TRUST_ANCHOR = {"NO_CERTIFICATE_CHAIN_FOUND", "CHAIN_CONSTRAINTS_FAILURE"}
 _EXPIRED = {"OUT_OF_BOUNDS_NO_POE", "OUT_OF_BOUNDS_NOT_REVOKED", "EXPIRED"}
 
 
+logger = logging.getLogger("valida_sign")
+
+
 class PdfUnreadable(Exception):
     """PDF criptografado, corrompido ou que não é PDF."""
 
 
+_TRUST_CACHE: dict = {}
+
+
 def load_trust_material(directory: Path | None) -> tuple[list, list]:
-    """(raízes, intermediárias) de um diretório: só certificados autoassinados são âncoras."""
-    roots, helpers = [], []
+    """(raízes, intermediárias) de um diretório: só certificados autoassinados são âncoras.
+    Resultado em cache, invalidado quando o conteúdo do diretório muda."""
     if directory is None or not Path(directory).is_dir():
-        return roots, helpers
-    for path in sorted(Path(directory).glob("*")):
-        if path.suffix.lower() not in (".crt", ".pem", ".cer"):
-            continue
-        for c in load_certs(path.read_bytes()):
-            cert = a_x509.Certificate.load(c.public_bytes(serialization.Encoding.DER))
-            (roots if c.subject == c.issuer else helpers).append(cert)
-    return roots, helpers
+        return [], []
+    key = (str(directory), dir_signature(directory))
+    if key not in _TRUST_CACHE:
+        roots, helpers = [], []
+        for path in sorted(Path(directory).glob("*")):
+            if path.suffix.lower() not in (".crt", ".pem", ".cer"):
+                continue
+            for c in load_certs(path.read_bytes()):
+                cert = a_x509.Certificate.load(c.public_bytes(serialization.Encoding.DER))
+                (roots if c.subject == c.issuer else helpers).append(cert)
+        for old in [k for k in _TRUST_CACHE if k[0] == key[0]]:
+            del _TRUST_CACHE[old]
+        _TRUST_CACHE[key] = (roots, helpers)
+    roots, helpers = _TRUST_CACHE[key]
+    return list(roots), list(helpers)
 
 
 def _fingerprint(cert: a_x509.Certificate) -> str:
@@ -65,7 +79,9 @@ def _timestamp_moment(sig):
         return None
 
 
-# SHA-1 é aceito (comum em ICP-Brasil legado), mas gera aviso; MD2/MD5 continuam proibidos.
+# A política do pyHanko aceita SHA-1 apenas para que a validação chegue ao fim e possamos
+# reportar o motivo exato; a assinatura com SHA-1 é então marcada INVALIDA em _validate_core
+# (o validador do ITI a reprova). MD2/MD5 continuam proibidos pela própria política.
 _POLICY = DisallowWeakAlgorithmsPolicy(
     weak_hash_algos=frozenset(DEFAULT_WEAK_HASH_ALGOS) - {"sha1"})
 
@@ -87,12 +103,23 @@ def _run(sig, trust, revocation_mode, timeout, moment=None):
     return validate_pdf_signature(sig, ctx, key_usage_settings=_KEY_USAGE)
 
 
+def _signer_name(sig) -> str:
+    try:
+        cert = sig.signer_cert
+        return str(cert.subject.native.get("common_name") or cert.subject.human_friendly)
+    except Exception:
+        return "(assinante não identificado)"
+
+
 def _result(sig, signed_at=None, **kw) -> SignatureResult:
-    cert = sig.signer_cert
-    signed_at = signed_at or sig.self_reported_timestamp
+    if signed_at is None:
+        try:
+            signed_at = sig.self_reported_timestamp
+        except Exception:
+            signed_at = None
     return SignatureResult(
         field_name=str(sig.field_name),  # str puro: o objeto PDF referencia o arquivo aberto
-        signer=str(cert.subject.native.get("common_name") or cert.subject.human_friendly),
+        signer=_signer_name(sig),
         signed_at=signed_at.isoformat() if signed_at else None,
         **kw)
 
@@ -203,12 +230,14 @@ def validate_signatures(pdf_path: Path, icp_roots_dir: Path, revocation_mode: st
                 try:
                     results.append(_validate_one(s, roots, icp_fps, revocation_mode,
                                                  fetch_timeout_s))
-                except Exception as e:  # uma assinatura ruim não descarta as demais
+                except Exception:  # uma assinatura ruim não descarta as demais
+                    logger.exception("falha ao validar assinatura %s", s.field_name)
                     results.append(_result(
                         s, status=SignatureStatus.INVALIDA,
-                        reason=f"Falha ao validar a assinatura: {e}"))
+                        reason="Falha inesperada ao validar a assinatura"))
             return results
     except PdfUnreadable:
         raise
     except Exception as e:  # PdfReadError, ValueError, etc.
-        raise PdfUnreadable(f"PDF ilegível: {e}") from e
+        logger.info("PDF ilegível: %s", e)
+        raise PdfUnreadable("PDF ilegível ou corrompido") from e
