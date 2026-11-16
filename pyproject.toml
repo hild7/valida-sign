@@ -1,0 +1,15 @@
+[project]
+name = "valida-sign"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi", "uvicorn", "pyhanko", "pyhanko-certvalidator", "openpyxl",
+  "pydantic-settings", "python-multipart", "cryptography",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "httpx"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
