@@ -42,7 +42,7 @@ Exemplo para ligar o login: `VALIDA_AUTH_ENABLED=true VALIDA_AUTH_TOKENS='["meu-
 - **Qualificada:** a cadeia do certificado chega a uma raiz ICP-Brasil.
 - **Avançada:** documento íntegro e cadeia que chega a uma raiz confiável fora da ICP-Brasil (ex.: gov.br, cadeia incluída em `app/trust/other`). Se a cadeia não chega a nenhuma raiz conhecida, vem com o aviso "Cadeia fora da ICP-Brasil".
 - **SHA-1:** assinatura com resumo SHA-1 é **inválida** (o validador do ITI reprova).
-- **Válida (alterações posteriores):** a assinatura está íntegra, mas o documento mudou depois dela de um jeito que a análise automática não classifica como inofensivo (comum quando outra ferramenta assina em seguida). Confira no validar.iti.gov.br.
+- **Válida (arquivo alterado após a assinatura):** a assinatura está íntegra, mas o arquivo foi alterado depois dela de um jeito que a análise automática não classifica como inofensivo (comum quando outra ferramenta assina em seguida). Confira no validar.iti.gov.br.
 - **Válida (revogação não verificada):** LCR/OCSP inacessível ou bloqueada.
 - **Sem carimbo do tempo:** validada na data atual; certificado vencido sem carimbo confiável é **inválida** (não dá para provar que era válido ao assinar).
 - **Com carimbo do tempo confiável:** a cadeia é validada na data do carimbo (documentos antigos continuam válidos).

@@ -19,9 +19,10 @@ from app.safe_fetch import GuardedFetcherBackend
 WARN_NO_TIMESTAMP = "Sem carimbo do tempo: validada na data atual"
 WARN_TS_UNTRUSTED = "Carimbo do tempo não confiável: ignorado, validada na data atual"
 WARN_NON_ICP = "Cadeia fora da ICP-Brasil: identidade não verificada pela ICP"
-WARN_MODIFIED = ("Há alterações no documento após esta assinatura que a análise automática não "
-                 "classificou como inofensivas (podem ser assinaturas posteriores de outra "
-                 "ferramenta). A assinatura em si está íntegra; confira no validar.iti.gov.br")
+WARN_MODIFIED = ("O arquivo foi alterado após esta assinatura. A assinatura em si está íntegra, "
+                 "mas a análise automática não conseguiu classificar as alterações como "
+                 "inofensivas (podem ser assinaturas posteriores de outra ferramenta); confira "
+                 "no validar.iti.gov.br")
 WARN_REVOCATION = "Revogação não verificada: LCR/OCSP inacessível ou bloqueada"
 
 # trust_problem_indic de "não chega a nenhuma raiz confiável" (cadeia fora da ICP-Brasil)

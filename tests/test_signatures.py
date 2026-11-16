@@ -118,7 +118,7 @@ def test_incremental_update_after_signing_is_flagged(write, ca, roots_dir):
     [r] = run(write("inc.pdf", pdf), roots_dir)
     assert r.status == SignatureStatus.VALIDA_COM_ALTERACOES_POSTERIORES
     assert r.kind == SignatureKind.QUALIFICADA
-    assert "alterações" in r.warning
+    assert "O arquivo foi alterado após esta assinatura" in r.warning
 
 
 def test_bytes_changed_inside_signed_range_stays_invalida(tampered_pdf, roots_dir):

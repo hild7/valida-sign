@@ -70,3 +70,9 @@ def test_csv_has_bom_and_semicolon():
     first = data.decode("utf-8-sig").splitlines()[0]
     assert first == ";".join(COLUMNS)
     assert "á.pdf" in data.decode("utf-8-sig")
+
+
+def test_modified_after_signing_status_label():
+    s = sig(status=SignatureStatus.VALIDA_COM_ALTERACOES_POSTERIORES, kind=SignatureKind.AVANCADA)
+    [r] = report_rows([FileReport("a.pdf", [s], PdfaResult(False))])
+    assert r["Situação"] == "Válida (arquivo alterado após a assinatura)"

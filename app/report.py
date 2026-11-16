@@ -12,7 +12,7 @@ _STATUS = {
     SignatureStatus.VALIDA: "Válida",
     SignatureStatus.INVALIDA: "Inválida",
     SignatureStatus.VALIDA_REVOGACAO_NAO_VERIFICADA: "Válida (revogação não verificada)",
-    SignatureStatus.VALIDA_COM_ALTERACOES_POSTERIORES: "Válida (alterações posteriores)",
+    SignatureStatus.VALIDA_COM_ALTERACOES_POSTERIORES: "Válida (arquivo alterado após a assinatura)",
 }
 _KIND = {SignatureKind.QUALIFICADA: "Qualificada", SignatureKind.AVANCADA: "Avançada"}
 
