@@ -1,5 +1,6 @@
 import hashlib
 import logging
+import threading
 from pathlib import Path
 
 from asn1crypto import x509 as a_x509
@@ -15,7 +16,7 @@ from pyhanko_certvalidator.errors import PathError, RevokedError, ValidationErro
 
 from app.classify import classify_kind, dir_signature, load_certs, load_icp_roots
 from app.models import SignatureKind, SignatureResult, SignatureStatus
-from app.safe_fetch import GuardedFetcherBackend
+from app.safe_fetch import GuardedFetcherBackend, retry_failures
 
 WARN_NO_TIMESTAMP = "Sem carimbo do tempo: validada na data atual"
 WARN_TS_UNTRUSTED = "Carimbo do tempo não confiável: ignorado, validada na data atual"
@@ -39,6 +40,7 @@ class PdfUnreadable(Exception):
 
 
 _TRUST_CACHE: dict = {}
+_TRUST_LOCK = threading.Lock()
 
 
 def load_trust_material(directory: Path | None) -> tuple[list, list]:
@@ -47,19 +49,20 @@ def load_trust_material(directory: Path | None) -> tuple[list, list]:
     if directory is None or not Path(directory).is_dir():
         return [], []
     key = (str(directory), dir_signature(directory))
-    if key not in _TRUST_CACHE:
-        roots, helpers = [], []
-        for path in sorted(Path(directory).glob("*")):
-            if path.suffix.lower() not in (".crt", ".pem", ".cer"):
-                continue
-            for c in load_certs(path.read_bytes()):
-                cert = a_x509.Certificate.load(c.public_bytes(serialization.Encoding.DER))
-                (roots if c.subject == c.issuer else helpers).append(cert)
-        for old in [k for k in _TRUST_CACHE if k[0] == key[0]]:
-            del _TRUST_CACHE[old]
-        _TRUST_CACHE[key] = (roots, helpers)
-    roots, helpers = _TRUST_CACHE[key]
-    return list(roots), list(helpers)
+    with _TRUST_LOCK:
+        cached = _TRUST_CACHE.get(key)
+        if cached is None:
+            roots, helpers = [], []
+            for path in sorted(Path(directory).glob("*")):
+                if path.suffix.lower() not in (".crt", ".pem", ".cer"):
+                    continue
+                for c in load_certs(path.read_bytes()):
+                    cert = a_x509.Certificate.load(c.public_bytes(serialization.Encoding.DER))
+                    (roots if c.subject == c.issuer else helpers).append(cert)
+            for old in [k for k in _TRUST_CACHE if k[0] == key[0]]:
+                del _TRUST_CACHE[old]
+            cached = _TRUST_CACHE[key] = (roots, helpers)
+        return list(cached[0]), list(cached[1])
 
 
 def _fingerprint(cert: a_x509.Certificate) -> str:
@@ -100,7 +103,11 @@ def _run(sig, trust, revocation_mode, timeout, moment=None):
         moment=moment, retroactive_revinfo=moment is not None,
         algorithm_usage_policy=_POLICY,
         fetcher_backend=GuardedFetcherBackend(timeout))
-    return validate_pdf_signature(sig, ctx, key_usage_settings=_KEY_USAGE)
+    token = retry_failures.set(revocation_mode == "require")
+    try:
+        return validate_pdf_signature(sig, ctx, key_usage_settings=_KEY_USAGE)
+    finally:
+        retry_failures.reset(token)
 
 
 def _signer_name(sig) -> str:

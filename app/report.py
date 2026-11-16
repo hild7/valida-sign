@@ -22,9 +22,13 @@ _ILLEGAL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 MAX_CELL = 32000  # limite do Excel: 32767
 
 
+def _clean(value) -> str:
+    return "" if value is None else _ILLEGAL.sub("", str(value))[:MAX_CELL]
+
+
 def _safe(value) -> str:
-    """Neutraliza injeção de fórmula em planilhas."""
-    text = "" if value is None else _ILLEGAL.sub("", str(value))[:MAX_CELL]
+    """CSV: neutraliza injeção de fórmula com apóstrofo (o CSV não tem tipo de célula)."""
+    text = _clean(value)
     return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
 
 
@@ -34,7 +38,8 @@ def _pdfa_text(p: PdfaResult | None) -> str:
     return (p.part or "Sim") if p.is_pdfa else "Não"
 
 
-def _row(report: FileReport, s: SignatureResult | None) -> dict:
+def _row(report: FileReport, s: SignatureResult | None, clean=None) -> dict:
+    clean = clean or _safe
     errors = [e for e in (report.error, report.pdfa.error if report.pdfa else None) if e]
     row = {
         "Arquivo": report.filename,
@@ -48,16 +53,16 @@ def _row(report: FileReport, s: SignatureResult | None) -> dict:
         "PDF/A": _pdfa_text(report.pdfa),
         "Erro": "; ".join(errors),
     }
-    return {k: _safe(v) for k, v in row.items()}
+    return {k: clean(v) for k, v in row.items()}
 
 
-def report_rows(reports: list[FileReport]) -> list[dict]:
+def report_rows(reports: list[FileReport], clean=None) -> list[dict]:
     rows = []
     for rep in reports:
         if rep.signatures:
-            rows.extend(_row(rep, s) for s in rep.signatures)
+            rows.extend(_row(rep, s, clean) for s in rep.signatures)
         else:
-            rows.append(_row(rep, None))
+            rows.append(_row(rep, None, clean))
     return rows
 
 
@@ -74,8 +79,11 @@ def to_xlsx(reports: list[FileReport]) -> bytes:
     ws = wb.active
     ws.title = "Validação"
     ws.append(COLUMNS)
-    for row in report_rows(reports):
+    for row in report_rows(reports, clean=_clean):
         ws.append([row[c] for c in COLUMNS])
+        for cell in ws[ws.max_row]:
+            if isinstance(cell.value, str):
+                cell.data_type = "s"  # texto puro: nunca fórmula, sem apóstrofo no dado
     out = io.BytesIO()
     wb.save(out)
     return out.getvalue()

@@ -11,7 +11,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response, UploadFi
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel
 
-from app.auth import require_auth
+from app.auth import is_authorized, require_auth
 from app.classify import load_icp_roots
 from app.config import Settings, get_settings
 from app.limits import ByteBudget, copy_limited, enforce_limits
@@ -40,9 +40,11 @@ app = FastAPI(title="valida-sign", lifespan=lifespan)
 
 @app.middleware("http")
 async def limit_request_size(request: Request, call_next):
-    """Rejeita corpos grandes pelo Content-Length, antes de qualquer leitura/interpretação."""
+    """Autentica e confere o Content-Length antes de qualquer leitura/interpretação do corpo."""
     if request.method == "POST":
         path = request.url.path
+        if path.startswith("/api/") and not is_authorized(request.headers):
+            return JSONResponse({"detail": "Não autorizado"}, status_code=401)
         limit = None
         if path == "/api/validate":
             limit = (get_settings().max_batch_size_mb + 1) * MB  # +1 MB de overhead do multipart

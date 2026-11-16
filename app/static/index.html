@@ -143,13 +143,17 @@ $('go').onclick = async () => {
 };
 
 async function download(fmt) {
-  const res = await fetch('/api/report/' + fmt, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', ...headers() }, body: JSON.stringify(last)
-  });
-  if (!res.ok) { msg('Não foi possível gerar o relatório.', true); return; }
-  const url = URL.createObjectURL(await res.blob());
-  const a = document.createElement('a'); a.href = url; a.download = 'relatorio-validacao.' + fmt; a.click();
-  URL.revokeObjectURL(url);
+  try {
+    const res = await fetch('/api/report/' + fmt, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...headers() }, body: JSON.stringify(last)
+    });
+    if (res.status === 401) { $('token').classList.add('show'); msg('Informe o token de acesso e tente de novo.', true); return; }
+    if (res.status === 413) { msg('Relatório grande demais para gerar de uma vez (limite de 5 MB). Valide menos arquivos por vez.', true); return; }
+    if (!res.ok) { msg('Não foi possível gerar o relatório (erro ' + res.status + ').', true); return; }
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement('a'); a.href = url; a.download = 'relatorio-validacao.' + fmt; a.click();
+    URL.revokeObjectURL(url);
+  } catch (e) { msg('Falha de conexão com o servidor.', true); }
 }
 $('csv').onclick = () => download('csv');
 $('xlsx').onclick = () => download('xlsx');

@@ -1,4 +1,5 @@
 import hashlib
+import threading
 from pathlib import Path
 
 from cryptography import x509
@@ -34,21 +35,26 @@ def dir_signature(directory) -> tuple:
 
 
 _ROOTS_CACHE: dict = {}
+_ROOTS_LOCK = threading.Lock()
 
 
 def load_icp_roots(directory: Path) -> set[str]:
     key = (str(directory), dir_signature(directory))
-    if key not in _ROOTS_CACHE:
-        roots: set[str] = set()
-        for path in sorted(Path(directory).glob("*")) if Path(directory).is_dir() else []:
-            if path.suffix.lower() not in (".crt", ".pem", ".cer"):
-                continue
-            for cert in load_certs(path.read_bytes()):
-                der = cert.public_bytes(serialization.Encoding.DER)
-                roots.add(hashlib.sha256(der).hexdigest())
-        _ROOTS_CACHE.clear()  # mantém só a versão atual de cada diretório (poucos diretórios)
-        _ROOTS_CACHE[key] = frozenset(roots)
-    return set(_ROOTS_CACHE[key])
+    with _ROOTS_LOCK:
+        cached = _ROOTS_CACHE.get(key)
+        if cached is None:
+            roots: set[str] = set()
+            d = Path(directory)
+            for path in sorted(d.glob("*")) if d.is_dir() else []:
+                if path.suffix.lower() not in (".crt", ".pem", ".cer"):
+                    continue
+                for cert in load_certs(path.read_bytes()):
+                    der = cert.public_bytes(serialization.Encoding.DER)
+                    roots.add(hashlib.sha256(der).hexdigest())
+            for old in [k for k in _ROOTS_CACHE if k[0] == key[0]]:
+                del _ROOTS_CACHE[old]
+            cached = _ROOTS_CACHE[key] = frozenset(roots)
+        return set(cached)
 
 
 def classify_kind(chain_root_fingerprint: str, icp_roots: set[str]) -> SignatureKind:

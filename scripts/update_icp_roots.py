@@ -16,6 +16,7 @@ import zipfile
 from pathlib import Path
 
 import requests
+from urllib.parse import urljoin
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.serialization import pkcs7
@@ -51,7 +52,13 @@ def _is_self_signed_ca(cert: x509.Certificate) -> bool:
         bc = cert.extensions.get_extension_for_class(x509.BasicConstraints).value
     except x509.ExtensionNotFound:
         return False
-    return bc.ca and cert.subject == cert.issuer
+    if not (bc.ca and cert.subject == cert.issuer):
+        return False
+    try:
+        cert.verify_directly_issued_by(cert)  # a autoassinatura precisa realmente conferir
+    except Exception:
+        return False
+    return True
 
 
 def collect_roots(blobs: list[bytes]) -> dict[str, bytes]:
@@ -84,6 +91,33 @@ def save_roots(blobs: list[bytes], out_dir: Path) -> list[str]:
     return list(found)
 
 
+MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024
+MAX_REDIRECTS = 3
+
+
+def fetch_https(url: str) -> bytes:
+    """Baixa só via https (redirecionamentos também), com limite de tamanho."""
+    current = url
+    for _ in range(MAX_REDIRECTS + 1):
+        if not current.lower().startswith("https://"):
+            raise ValueError(f"redirecionamento para URL não https: {current}")
+        resp = requests.get(current, timeout=60, allow_redirects=False, stream=True)
+        try:
+            if resp.is_redirect and "Location" in resp.headers:
+                current = urljoin(current, resp.headers["Location"])
+                continue
+            resp.raise_for_status()
+            data = bytearray()
+            for chunk in resp.iter_content(chunk_size=65536):
+                data.extend(chunk)
+                if len(data) > MAX_DOWNLOAD_BYTES:
+                    raise ValueError("download grande demais")
+            return bytes(data)
+        finally:
+            resp.close()
+    raise ValueError("redirecionamentos demais")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--url", action="append", required=True,
@@ -101,9 +135,11 @@ def main(argv=None) -> int:
         return 2
     blobs = []
     for url in args.url:
-        resp = requests.get(url, timeout=60)
-        resp.raise_for_status()
-        blobs.append(resp.content)
+        try:
+            blobs.append(fetch_https(url))
+        except (ValueError, requests.RequestException) as e:
+            print(f"Falha ao baixar {url}: {e}", file=sys.stderr)
+            return 2
     found = collect_roots(blobs)
     if not found:
         print("Nenhuma raiz (CA autoassinada) encontrada; nada gravado.", file=sys.stderr)

@@ -14,10 +14,21 @@ spec.loader.exec_module(mod)
 
 
 class Resp:
+    status_code = 200
+    is_redirect = False
+    headers: dict = {}
+
     def __init__(self, content):
         self.content = content
 
     def raise_for_status(self):
+        pass
+
+    def iter_content(self, chunk_size=65536):
+        for i in range(0, len(self.content), chunk_size):
+            yield self.content[i:i + chunk_size]
+
+    def close(self):
         pass
 
 

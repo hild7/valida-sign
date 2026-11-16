@@ -6,6 +6,7 @@ corpo limitado em bytes e prazo total, e com cache curto das respostas GET (LCR 
 Limitação conhecida: a resolução DNS é checada antes da conexão (janela de DNS rebinding não
 coberta).
 """
+import contextvars
 import ipaddress
 import socket
 import threading
@@ -26,11 +27,18 @@ MAX_REDIRECTS = 3
 MAX_BODY_BYTES = 32 * 1024 * 1024  # LCRs da ICP-Brasil chegam a alguns MB
 CACHE_TTL_S = 600
 CACHE_MAX_ENTRIES = 128
+CACHE_MAX_BYTES = 64 * 1024 * 1024
+NEG_CACHE_TTL_S = 60  # falhas (LCR fora do ar) nao sao repetidas a cada arquivo
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 _NO_PROXY = {"http": None, "https": None}
 
-_cache: dict[str, tuple[float, requests.Response]] = {}
+# url -> (instante, resposta ou excecao, bytes)
+_cache: dict[str, tuple[float, object, int]] = {}
 _cache_lock = threading.Lock()
+
+# A passada estrita de revogação ignora o cache de falhas: uma falha transitória da passada
+# tolerante não pode esconder uma revogação.
+retry_failures: contextvars.ContextVar[bool] = contextvars.ContextVar("retry_failures", default=False)
 
 
 class UnsafeUrl(requests.RequestException):
@@ -81,38 +89,70 @@ def _finish(response, per_request_timeout):
     return response
 
 
+def _close(response) -> None:
+    try:
+        response.close()
+    except Exception:
+        pass
+
+
+def _cache_put(url: str, value, size: int, now: float) -> None:
+    with _cache_lock:
+        _cache.pop(url, None)
+        while _cache and (len(_cache) >= CACHE_MAX_ENTRIES
+                          or sum(e[2] for e in _cache.values()) + size > CACHE_MAX_BYTES):
+            _cache.pop(next(iter(_cache)))
+        if size <= CACHE_MAX_BYTES:
+            _cache[url] = (now, value, size)
+
+
 class _GuardedMixin:
     def _get(self, url, *, acceptable_content_types):
         def task():
             now = time.monotonic()
             with _cache_lock:
                 hit = _cache.get(url)
-                if hit and now - hit[0] < CACHE_TTL_S:
-                    return hit[1]
-            headers = {
-                "Accept": ",".join(acceptable_content_types),
-                "User-Agent": self.user_agent,
-            }
-            current = url
-            for _ in range(MAX_REDIRECTS + 1):
-                check_url(current)
-                response = requests.get(
-                    url=current, timeout=self.per_request_timeout, headers=headers,
-                    allow_redirects=False, stream=True, proxies=_NO_PROXY)
-                if response.is_redirect and "Location" in response.headers:
-                    current = urljoin(current, response.headers["Location"])
-                    continue
-                if response.status_code != 200:
-                    raise requests.RequestException(f"status code {response.status_code}")
-                response = _finish(response, self.per_request_timeout)
-                with _cache_lock:
-                    if len(_cache) >= CACHE_MAX_ENTRIES:
-                        _cache.pop(next(iter(_cache)))
-                    _cache[url] = (now, response)
-                return response
-            raise requests.RequestException("redirecionamentos demais")
+            if hit:
+                value = hit[1]
+                if isinstance(value, Exception):
+                    if now - hit[0] < NEG_CACHE_TTL_S and not retry_failures.get():
+                        raise value
+                elif now - hit[0] < CACHE_TTL_S:
+                    return value
+            try:
+                response = self._fetch_following(url, acceptable_content_types)
+            except requests.RequestException as e:
+                _cache_put(url, e, 0, now)
+                raise
+            _cache_put(url, response, len(response.content), now)
+            return response
 
         return to_thread(task)
+
+    def _fetch_following(self, url, acceptable_content_types):
+        headers = {
+            "Accept": ",".join(acceptable_content_types),
+            "User-Agent": self.user_agent,
+        }
+        current = url
+        for _ in range(MAX_REDIRECTS + 1):
+            check_url(current)
+            response = requests.get(
+                url=current, timeout=self.per_request_timeout, headers=headers,
+                allow_redirects=False, stream=True, proxies=_NO_PROXY)
+            if response.is_redirect and "Location" in response.headers:
+                current = urljoin(current, response.headers["Location"])
+                _close(response)
+                continue
+            if response.status_code != 200:
+                _close(response)
+                raise requests.RequestException(f"status code {response.status_code}")
+            try:
+                return _finish(response, self.per_request_timeout)
+            except Exception:
+                _close(response)
+                raise
+        raise requests.RequestException("redirecionamentos demais")
 
     def _post(self, url, data, *, content_type, acceptable_content_types):
         def task():
@@ -126,8 +166,13 @@ class _GuardedMixin:
                 url=url, timeout=self.per_request_timeout, headers=headers, data=data,
                 allow_redirects=False, stream=True, proxies=_NO_PROXY)
             if response.status_code != 200:
+                _close(response)
                 raise requests.RequestException(f"status code {response.status_code}")
-            return _finish(response, self.per_request_timeout)
+            try:
+                return _finish(response, self.per_request_timeout)
+            except Exception:
+                _close(response)
+                raise
 
         return to_thread(task)
 
