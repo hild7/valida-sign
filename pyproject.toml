@@ -4,7 +4,7 @@ version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
   "fastapi", "uvicorn", "pyhanko", "pyhanko-certvalidator", "openpyxl",
-  "pydantic-settings", "python-multipart", "cryptography",
+  "pydantic-settings", "python-multipart", "cryptography", "requests",
 ]
 
 [project.optional-dependencies]
