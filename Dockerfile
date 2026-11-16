@@ -10,7 +10,9 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends default-jre-headless curl unzip \
  && rm -rf /var/lib/apt/lists/*
 
+RUN test -n "$VERAPDF_SHA256" || (echo "ERRO: informe --build-arg VERAPDF_SHA256=<hash>" && exit 1)
 RUN curl -fsSL -o /tmp/verapdf.zip "$VERAPDF_URL" \
+ && echo "$VERAPDF_SHA256  /tmp/verapdf.zip" | sha256sum -c - \
  && unzip -q /tmp/verapdf.zip -d /tmp/verapdf \
  && printf '%s\n' \
     '<AutomatedInstallation langpack="eng">' \
