@@ -12,6 +12,7 @@ COLUMNS = ["Arquivo", "Assinatura", "Signatário", "Situação", "Tipo", "Motivo
 _STATUS = {
     SignatureStatus.VALIDA: "Válida",
     SignatureStatus.INVALIDA: "Inválida",
+    SignatureStatus.INDETERMINADA: "Indeterminada",
     SignatureStatus.VALIDA_REVOGACAO_NAO_VERIFICADA: "Válida (revogação não verificada)",
     SignatureStatus.VALIDA_COM_ALTERACOES_POSTERIORES: "Válida (arquivo alterado após a assinatura)",
 }

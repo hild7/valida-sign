@@ -159,7 +159,7 @@ def test_forged_timestamp_on_expired_cert_is_not_valid(write, ca, rogue_tsa, roo
     expired = leaf(ca, start_days_ago=800, days_valid=365)
     pdf = sign(base_pdf(), expired, timestamper=rogue_tsa.timestamper(NOW - 600 * DAY))
     [r] = run(write("forged.pdf", pdf), roots_dir)
-    assert r.status == SignatureStatus.INVALIDA
+    assert r.status == SignatureStatus.INDETERMINADA
     assert "expirado" in r.reason
     assert "carimbo" in r.reason
 
@@ -199,10 +199,10 @@ def test_revoked_after_trusted_timestamp_stays_valid(write, ca, tsa, crl_server,
     assert r.kind == SignatureKind.QUALIFICADA
 
 
-def test_expired_cert_without_timestamp_is_invalida_with_reason(
+def test_expired_cert_without_timestamp_is_indeterminada_with_reason(
         signed_expired_cert_no_timestamp, roots_dir):
     [r] = run(signed_expired_cert_no_timestamp, roots_dir)
-    assert r.status == SignatureStatus.INVALIDA
+    assert r.status == SignatureStatus.INDETERMINADA
     assert "expirado" in r.reason and "carimbo" in r.reason
 
 

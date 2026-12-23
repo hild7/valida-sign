@@ -87,8 +87,9 @@ class Cert:
                                 certs_to_embed=self._registry(), fixed_dt=fixed_dt)
 
 
-def sign(pdf: bytes, cert: Cert, field_name="Sig1", timestamper=None, embed_issuer=True) -> bytes:
-    w = IncrementalPdfFileWriter(io.BytesIO(pdf))
+def sign(pdf: bytes, cert: Cert, field_name="Sig1", timestamper=None, embed_issuer=True,
+         strict=True) -> bytes:
+    w = IncrementalPdfFileWriter(io.BytesIO(pdf), strict=strict)
     out = signers.sign_pdf(
         w, signers.PdfSignatureMetadata(field_name=field_name),
         signer=cert.signer(embed_issuer), timestamper=timestamper)
@@ -110,3 +111,27 @@ def add_doc_timestamp(pdf: bytes, tsa: Cert, dt) -> bytes:
     w = IncrementalPdfFileWriter(io.BytesIO(pdf))
     out = signers.PdfTimeStamper(tsa.timestamper(dt)).timestamp_pdf(w, "sha256")
     return out.getvalue()
+
+
+def hybrid_base_pdf() -> bytes:
+    """PDF de referência híbrida (tabela xref + /XRefStm), como o que o Microsoft Word exporta."""
+    out = bytearray(b"%PDF-1.7\n")
+    offsets = []
+
+    def obj(body: bytes):
+        offsets.append(len(out))
+        out.extend(b"%d 0 obj\n%s\nendobj\n" % (len(offsets), body))
+
+    obj(b"<< /Type /Catalog /Pages 2 0 R >>")
+    obj(b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+    obj(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> >>")
+    entry = b"\x01" + len(out).to_bytes(4, "big") + b"\x00\x00"
+    obj(b"<< /Type /XRef /Size 5 /Index [4 1] /W [1 4 2] /Root 1 0 R /Length 7 >>\n"
+        b"stream\n" + entry + b"\nendstream")
+    table = len(out)
+    out.extend(b"xref\n0 5\n0000000000 65535 f \n")
+    for off in offsets:
+        out.extend(b"%010d 00000 n \n" % off)
+    out.extend(b"trailer\n<< /Size 5 /Root 1 0 R /XRefStm %d >>\nstartxref\n%d\n%%%%EOF\n"
+               % (offsets[3], table))
+    return bytes(out)

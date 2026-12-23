@@ -1,6 +1,7 @@
 import hashlib
 import logging
 import threading
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from asn1crypto import x509 as a_x509
@@ -28,6 +29,8 @@ WARN_MODIFIED = ("O arquivo foi alterado após esta assinatura. A assinatura em 
                  "inofensivas (podem ser assinaturas posteriores de outra ferramenta); confira "
                  "no validar.iti.gov.br")
 WARN_REVOCATION = "Revogação não verificada: LCR/OCSP inacessível ou bloqueada"
+WARN_HYBRID = ("PDF de referência híbrida (comum em arquivos exportados pelo Word): a detecção de "
+               "alterações posteriores é menos confiável neste formato")
 
 # trust_problem_indic de "não chega a nenhuma raiz confiável" (cadeia fora da ICP-Brasil)
 _NO_TRUST_ANCHOR = {"NO_CERTIFICATE_CHAIN_FOUND", "CHAIN_CONSTRAINTS_FAILURE"}
@@ -195,11 +198,9 @@ def _validate_core(sig, roots, icp_fps, mode, timeout, flags):
                        warning=_join(WARN_NON_ICP, None if has_ts else WARN_NO_TIMESTAMP,
                                      ts_warning))
         if indic in _EXPIRED:
-            reason = "Certificado expirado"
-            if not has_ts:
-                reason += (" e sem carimbo do tempo confiável: não é possível comprovar a"
-                           " validade na data da assinatura")
-            return res(SignatureStatus.INVALIDA, reason=reason)
+            if has_ts:
+                return res(SignatureStatus.INVALIDA, reason="Certificado expirado")
+            return _expired_without_timestamp(sig, roots, icp_fps, timeout, res, ts_warning)
         return res(SignatureStatus.INVALIDA,
                    reason=f"Cadeia de certificação não pôde ser validada ({indic})")
 
@@ -225,6 +226,27 @@ def _validate_core(sig, roots, icp_fps, mode, timeout, flags):
                warning=_join(WARN_REVOCATION, base_warning))
 
 
+def _expired_without_timestamp(sig, roots, icp_fps, timeout, res, ts_warning):
+    """Certificado vencido e sem prova de quando assinou: INDETERMINADA, como no ITI. Só vale se,
+    enquanto o certificado ainda valia, a cadeia fecha e não há revogação; senão é INVALIDA."""
+    reason = ("Certificado expirado e sem carimbo do tempo confiável: não é possível comprovar a"
+              " validade na data da assinatura")
+    not_after = sig.signer_cert["tbs_certificate"]["validity"]["not_after"].native
+    if not_after >= datetime.now(timezone.utc):  # não é o caso de certificado vencido
+        return res(SignatureStatus.INVALIDA, reason=reason)
+    try:
+        then = _run(sig, roots, "soft-fail", timeout, not_after - timedelta(minutes=1))
+    except RevokedError:
+        return res(SignatureStatus.INVALIDA, reason="Certificado revogado")
+    if then.revoked:
+        return res(SignatureStatus.INVALIDA, reason="Certificado revogado")
+    if not then.trusted:
+        return res(SignatureStatus.INVALIDA, reason=reason)
+    return res(SignatureStatus.INDETERMINADA,
+               kind=classify_kind(_fingerprint(then.validation_path.first), icp_fps),
+               reason=reason, warning=ts_warning)
+
+
 def validate_signatures(pdf_path: Path, icp_roots_dir: Path, revocation_mode: str = "soft-fail",
                         fetch_timeout_s: int = 10,
                         other_roots_dir: Path | None = None) -> list[SignatureResult]:
@@ -241,11 +263,18 @@ def validate_signatures(pdf_path: Path, icp_roots_dir: Path, revocation_mode: st
                 if reader.decrypt(b"").status == AuthStatus.FAILED:
                     raise PdfUnreadable("PDF protegido por senha")
             sigs = list(reader.embedded_regular_signatures)  # ignora DocTimeStamp
+            hybrid = reader.xrefs.hybrid_xrefs_present
             results = []
             for s in sigs:
                 try:
-                    results.append(_validate_one(s, roots, icp_fps, revocation_mode,
-                                                 fetch_timeout_s))
+                    if hybrid:
+                        # No modo estrito o pyHanko recusa o formato inteiro. Libera só essa
+                        # trava (o leitor continua estrito) e avisa o usuário.
+                        s._enforce_hybrid_xref_policy = lambda: None
+                    result = _validate_one(s, roots, icp_fps, revocation_mode, fetch_timeout_s)
+                    if hybrid and result.status != SignatureStatus.INVALIDA:
+                        result.warning = _join(result.warning, WARN_HYBRID)
+                    results.append(result)
                 except Exception:  # uma assinatura ruim não descarta as demais
                     logger.exception("falha ao validar assinatura %s", s.field_name)
                     results.append(_result(
