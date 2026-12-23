@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import tempfile
 import threading
@@ -5,6 +6,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import asdict
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, UploadFile
@@ -17,7 +19,7 @@ from app.config import Settings, get_settings
 from app.limits import ByteBudget, copy_limited, enforce_limits
 from app.models import FileReport, PdfaResult
 from app.pdfa import check_pdfa
-from app.report import to_csv, to_xlsx
+from app.report import to_csv, to_html, to_xlsx
 from app.signatures import PdfUnreadable, validate_signatures
 
 logger = logging.getLogger("valida_sign")
@@ -75,6 +77,16 @@ def get_pool(settings: Settings) -> ThreadPoolExecutor:
 
 
 def _validate_file(display_name: str, path: Path, settings: Settings) -> FileReport:
+    """Valida e registra o que identifica o documento numa auditoria."""
+    report = _check_file(display_name, path, settings)
+    with open(path, "rb") as fh:
+        report.sha256 = hashlib.file_digest(fh, "sha256").hexdigest()
+    report.size = path.stat().st_size
+    report.validated_at = datetime.now(timezone.utc).isoformat()
+    return report
+
+
+def _check_file(display_name: str, path: Path, settings: Settings) -> FileReport:
     if not display_name.lower().endswith(".pdf"):
         return FileReport(display_name, error="O arquivo não tem extensão .pdf")
     try:
@@ -124,6 +136,7 @@ class ReportRequest(BaseModel):
 
 
 _FORMATS = {
+    "html": (to_html, "text/html; charset=utf-8", "relatorio-conformidade.html"),
     "csv": (to_csv, "text/csv; charset=utf-8", "relatorio-validacao.csv"),
     "xlsx": (to_xlsx,
              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

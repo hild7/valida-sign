@@ -123,16 +123,58 @@ def _signer_name(sig) -> str:
         return "(assinante não identificado)"
 
 
+_CPF_OID = "2.16.76.1.3.1"  # ICP-Brasil/gov.br: nascimento (8) + CPF (11) + outros dados
+
+
+def _masked_cpf(cert) -> str | None:
+    for name in cert.subject_alt_name_value or []:
+        if name.name == "other_name" and name.chosen["type_id"].dotted == _CPF_OID:
+            value = name.chosen["value"].parsed.native
+            text = value.decode("latin-1") if isinstance(value, bytes) else str(value)
+            cpf = text[8:19]
+            if len(cpf) == 11 and cpf.isdigit():
+                return f"***.{cpf[3:6]}.{cpf[6:9]}-**"
+    return None
+
+
+def _cert_details(sig) -> dict:
+    """Dados do certificado para auditoria; um campo ilegível não impede o resultado."""
+    details = {}
+    readers = {
+        "cpf": _masked_cpf,
+        "cert_serial": lambda c: format(c.serial_number, "X"),
+        "cert_issuer": lambda c: str(c.issuer.native.get("common_name") or c.issuer.human_friendly),
+        "cert_valid_from": lambda c: c["tbs_certificate"]["validity"]["not_before"].native.isoformat(),
+        "cert_valid_to": lambda c: c["tbs_certificate"]["validity"]["not_after"].native.isoformat(),
+    }
+    for field, read in readers.items():
+        try:
+            details[field] = read(sig.signer_cert)
+        except Exception:
+            details[field] = None
+    return details
+
+
+def _chain_names(path) -> list[str]:
+    certs = list(path.iter_certs(include_root=True))
+    return [str(c.subject.native.get("common_name") or c.subject.human_friendly)
+            for c in reversed(certs)]
+
+
 def _result(sig, signed_at=None, **kw) -> SignatureResult:
+    time_source = "carimbo do tempo" if signed_at is not None else None
     if signed_at is None:
         try:
             signed_at = sig.self_reported_timestamp
         except Exception:
             signed_at = None
+        time_source = "declarada pelo signatário" if signed_at else None
     return SignatureResult(
         field_name=str(sig.field_name),  # str puro: o objeto PDF referencia o arquivo aberto
         signer=_signer_name(sig),
         signed_at=signed_at.isoformat() if signed_at else None,
+        time_source=time_source,
+        **_cert_details(sig),
         **kw)
 
 
@@ -205,24 +247,29 @@ def _validate_core(sig, roots, icp_fps, mode, timeout, flags):
                    reason=f"Cadeia de certificação não pôde ser validada ({indic})")
 
     kind = classify_kind(_fingerprint(st.validation_path.first), icp_fps)
+    chain = _chain_names(st.validation_path)
+
+    def res_chain(status, **kw):
+        return res(status, chain=chain, **kw)
+
     base_warning = _join(None if has_ts else WARN_NO_TIMESTAMP, ts_warning)
 
     # 4. Confirmação estrita da revogação (mesmo momento da validação).
     try:
         strict = _run(sig, roots, "require", timeout, moment)
         if strict.revoked:
-            return res(SignatureStatus.INVALIDA, kind=kind, reason="Certificado revogado")
+            return res_chain(SignatureStatus.INVALIDA, kind=kind, reason="Certificado revogado")
         confirmed = strict.trusted
     except RevokedError:
-        return res(SignatureStatus.INVALIDA, kind=kind, reason="Certificado revogado")
+        return res_chain(SignatureStatus.INVALIDA, kind=kind, reason="Certificado revogado")
     except (ValidationError, PathError):
         confirmed = False
     if confirmed:
-        return res(SignatureStatus.VALIDA, kind=kind, warning=base_warning)
+        return res_chain(SignatureStatus.VALIDA, kind=kind, warning=base_warning)
     if mode == "require":
-        return res(SignatureStatus.INVALIDA, kind=kind,
+        return res_chain(SignatureStatus.INVALIDA, kind=kind,
                    reason="Revogação do certificado não pôde ser verificada")
-    return res(SignatureStatus.VALIDA_REVOGACAO_NAO_VERIFICADA, kind=kind,
+    return res_chain(SignatureStatus.VALIDA_REVOGACAO_NAO_VERIFICADA, kind=kind,
                warning=_join(WARN_REVOCATION, base_warning))
 
 
@@ -244,6 +291,7 @@ def _expired_without_timestamp(sig, roots, icp_fps, timeout, res, ts_warning):
         return res(SignatureStatus.INVALIDA, reason=reason)
     return res(SignatureStatus.INDETERMINADA,
                kind=classify_kind(_fingerprint(then.validation_path.first), icp_fps),
+               chain=_chain_names(then.validation_path),
                reason=reason, warning=ts_warning)
 
 

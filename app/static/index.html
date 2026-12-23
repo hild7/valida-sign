@@ -52,6 +52,7 @@
     <button id="go" class="primary" disabled>Validar</button>
     <button id="csv" disabled>Baixar CSV</button>
     <button id="xlsx" disabled>Baixar XLSX</button>
+    <button id="html" disabled>Relatório</button>
     <span id="count"></span>
   </div>
   <div id="msg" role="status"></div>
@@ -76,7 +77,7 @@ function clearResults() {
   last = null;
   $('tbl').hidden = true;
   $('notices').replaceChildren();
-  $('csv').disabled = $('xlsx').disabled = true;
+  $('csv').disabled = $('xlsx').disabled = $('html').disabled = true;
 }
 function setFiles(list) {
   clearResults();
@@ -150,12 +151,13 @@ $('go').onclick = async () => {
     if (sent !== files) return;  // a seleção mudou durante a validação
     last = data; render(last.reports); msg('Concluído.');
     $('notices').replaceChildren(...(last.notices || []).map(t => { const p = document.createElement('p'); p.textContent = t; return p; }));
-    $('csv').disabled = $('xlsx').disabled = false;
+    $('csv').disabled = $('xlsx').disabled = $('html').disabled = false;
   } catch (e) { msg('Falha de conexão com o servidor.', true); }
   finally { $('go').disabled = !files.length; }
 };
 
-async function download(fmt) {
+async function download(fmt, win) {
+  let shown = false;
   try {
     const res = await fetch('/api/report/' + fmt, {
       method: 'POST', headers: { 'Content-Type': 'application/json', ...headers() }, body: JSON.stringify(last)
@@ -164,12 +166,16 @@ async function download(fmt) {
     if (res.status === 413) { msg('Relatório grande demais para gerar de uma vez (limite de 5 MB). Valide menos arquivos por vez.', true); return; }
     if (!res.ok) { msg('Não foi possível gerar o relatório (erro ' + res.status + ').', true); return; }
     const url = URL.createObjectURL(await res.blob());
+    if (win) { win.location = url; shown = true; return; }  // a aba precisa do endereço: não revogar
     const a = document.createElement('a'); a.href = url; a.download = 'relatorio-validacao.' + fmt; a.click();
     URL.revokeObjectURL(url);
   } catch (e) { msg('Falha de conexão com o servidor.', true); }
+  finally { if (win && !shown) win.close(); }
 }
 $('csv').onclick = () => download('csv');
 $('xlsx').onclick = () => download('xlsx');
+// a aba é aberta já no clique para o navegador não bloquear como pop-up
+$('html').onclick = () => download('html', window.open('', '_blank'));
 </script>
 </body>
 </html>

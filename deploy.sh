@@ -40,6 +40,7 @@ fi
 git checkout --quiet "$TAG"
 echo "Código em: $(git describe --tags) ($(git rev-parse --short HEAD))"
 
+export VALIDA_VERSION="$TAG"
 docker compose up -d --build
 
 PORT=$(env_get VALIDA_HOST_PORT)

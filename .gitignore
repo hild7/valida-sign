@@ -5,3 +5,7 @@ __pycache__/
 *.pyc
 pdf-exemplo/
 .env
+
+# dados pessoais e segredos locais
+relatorio-valida/
+.env.token
