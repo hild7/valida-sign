@@ -15,6 +15,7 @@ from pyhanko_certvalidator.policy_decl import DEFAULT_WEAK_HASH_ALGOS, DisallowW
 from pyhanko_certvalidator.errors import (
     InvalidCertificateError, PathError, RevokedError, ValidationError)
 
+from app import asn1_compat  # noqa: F401  (ajusta o asn1crypto ao ser importado)
 from app.classify import classify_kind, dir_signature, load_certs, load_icp_roots
 from app.models import SignatureKind, SignatureResult, SignatureStatus
 from app.safe_fetch import GuardedFetcherBackend, retry_failures
