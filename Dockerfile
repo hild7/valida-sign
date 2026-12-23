@@ -7,8 +7,13 @@ ARG VERAPDF_URL=https://software.verapdf.org/rel/1.26/verapdf-greenfield-1.26.2-
 ARG VERAPDF_SHA256
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends default-jre-headless curl unzip \
+ && apt-get install -y --no-install-recommends curl unzip \
  && rm -rf /var/lib/apt/lists/*
+
+# Java do Eclipse Temurin, e não o do Debian: com o openjdk-21 do Debian o instalador do veraPDF
+# falha com ArrayIndexOutOfBoundsException.
+COPY --from=eclipse-temurin:21-jre /opt/java/openjdk /opt/java/openjdk
+ENV JAVA_HOME=/opt/java/openjdk PATH="/opt/java/openjdk/bin:${PATH}"
 
 RUN test -n "$VERAPDF_SHA256" || (echo "ERRO: informe --build-arg VERAPDF_SHA256=<hash>" && exit 1)
 RUN curl -fsSL -o /tmp/verapdf.zip "$VERAPDF_URL" \
