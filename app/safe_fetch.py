@@ -12,7 +12,7 @@ import socket
 import threading
 import time
 from asyncio import to_thread
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin
 
 import requests
 from pyhanko_certvalidator.fetchers.api import FetcherBackend, Fetchers, FetchLimits
@@ -22,6 +22,7 @@ from pyhanko_certvalidator.fetchers.requests_fetchers.cert_fetch_client import (
 )
 from pyhanko_certvalidator.fetchers.requests_fetchers.crl_client import RequestsCRLFetcher
 from pyhanko_certvalidator.fetchers.requests_fetchers.ocsp_client import RequestsOCSPFetcher
+from urllib3.util import parse_url
 
 MAX_REDIRECTS = 3
 MAX_BODY_BYTES = 32 * 1024 * 1024  # LCRs da ICP-Brasil chegam a alguns MB
@@ -51,13 +52,19 @@ def clear_cache() -> None:
 
 
 def check_url(url: str) -> None:
-    parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+    # Mesmo parser que o requests usa para conectar: parsers diferentes discordam sobre o host
+    # (ex.: barra invertida antes do "@") e permitiriam contornar a checagem.
+    try:
+        parsed = parse_url(url)
+    except ValueError as e:
+        raise UnsafeUrl(f"URL malformada: {url}") from e
+    host = (parsed.host or "").strip("[]")
+    if parsed.scheme not in ("http", "https") or not host or parsed.auth or "\\" in url:
         raise UnsafeUrl(f"URL não permitida: {url}")
     try:
-        infos = socket.getaddrinfo(parsed.hostname, None)
-    except OSError as e:
-        raise UnsafeUrl(f"host não resolvido: {parsed.hostname}") from e
+        infos = socket.getaddrinfo(host, None)
+    except (OSError, ValueError) as e:  # UnicodeError (ex.: "a..b") é um ValueError
+        raise UnsafeUrl(f"host não resolvido: {host}") from e
     for info in infos:
         ip = ipaddress.ip_address(info[4][0].split("%")[0])
         if isinstance(ip, ipaddress.IPv6Address):

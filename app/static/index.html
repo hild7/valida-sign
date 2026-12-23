@@ -72,7 +72,15 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* sem storage: segue sem lembrar */ } }
 };
 
+function clearResults() {
+  last = null;
+  $('tbl').hidden = true;
+  $('notices').replaceChildren();
+  $('csv').disabled = $('xlsx').disabled = true;
+}
 function setFiles(list) {
+  clearResults();
+  msg('');
   files = [...list];
   $('count').textContent = files.length ? files.length + ' arquivo(s) selecionado(s)' : '';
   $('go').disabled = !files.length;
@@ -128,6 +136,8 @@ function render(reports) {
 
 $('go').onclick = async () => {
   const form = new FormData();
+  const sent = files;
+  clearResults();
   files.forEach(f => form.append('files', f, f.name));
   $('go').disabled = true; msg('Validando…');
   try {
@@ -135,7 +145,9 @@ $('go').onclick = async () => {
     if (res.status === 401) { $('token').classList.add('show'); msg('Informe o token de acesso e tente de novo.', true); return; }
     if (!res.ok) { const j = await res.json().catch(() => ({})); msg(j.detail || 'Erro ' + res.status, true); return; }
     store.set('token', $('token').value.trim());
-    last = await res.json(); render(last.reports); msg('Concluído.');
+    const data = await res.json();
+    if (sent !== files) return;  // a seleção mudou durante a validação
+    last = data; render(last.reports); msg('Concluído.');
     $('notices').replaceChildren(...(last.notices || []).map(t => { const p = document.createElement('p'); p.textContent = t; return p; }));
     $('csv').disabled = $('xlsx').disabled = false;
   } catch (e) { msg('Falha de conexão com o servidor.', true); }

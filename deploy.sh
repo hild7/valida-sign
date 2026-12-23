@@ -19,12 +19,17 @@ TAG="$1"
 perm=$(stat -c %a .env)
 [ "$perm" = "600" ] || { echo "Ajustando permissão do .env para 600"; chmod 600 .env; }
 
-set -a; . ./.env; set +a
-[ -n "${VERAPDF_SHA256:-}" ] || { echo "ERRO: VERAPDF_SHA256 vazio no .env."; exit 1; }
-if [ "${VALIDA_AUTH_ENABLED:-false}" != "true" ]; then
+# Lê chaves avulsas, sem "source": o shell removeria as aspas do JSON de tokens e essa variável
+# teria precedência sobre o .env no docker compose.
+env_get() {
+  sed -n "s/^$1=//p" .env | tail -n 1 | tr -d '\r' | sed -e 's/[[:space:]]#.*$//' -e 's/^["\x27]//' -e 's/["\x27]$//'
+}
+VERAPDF_SHA256=$(env_get VERAPDF_SHA256)
+[ -n "$VERAPDF_SHA256" ] || { echo "ERRO: VERAPDF_SHA256 vazio no .env."; exit 1; }
+if [ "$(env_get VALIDA_AUTH_ENABLED)" != "true" ]; then
   echo "AVISO: login desligado (VALIDA_AUTH_ENABLED != true)."
 fi
-case "${VALIDA_AUTH_TOKENS:-}" in *troque-por*) echo "ERRO: troque o token de exemplo no .env."; exit 1;; esac
+case "$(env_get VALIDA_AUTH_TOKENS)" in *troque-por*) echo "ERRO: troque o token de exemplo no .env."; exit 1;; esac
 
 # Só implanta código idêntico ao do GitHub, no tag pedido
 git fetch --tags --quiet
@@ -37,7 +42,8 @@ echo "Código em: $(git describe --tags) ($(git rev-parse --short HEAD))"
 
 docker compose up -d --build
 
-PORT="${VALIDA_HOST_PORT:-18642}"
+PORT=$(env_get VALIDA_HOST_PORT)
+PORT="${PORT:-18642}"
 echo -n "Aguardando a aplicação"
 for _ in $(seq 1 30); do
   if curl -fsS "http://127.0.0.1:${PORT}/healthz" >/dev/null 2>&1; then

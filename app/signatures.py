@@ -12,7 +12,8 @@ from pyhanko.sign.general import find_cms_attribute_iter
 from pyhanko.sign.validation import KeyUsageConstraints, validate_pdf_signature
 from pyhanko_certvalidator import ValidationContext
 from pyhanko_certvalidator.policy_decl import DEFAULT_WEAK_HASH_ALGOS, DisallowWeakAlgorithmsPolicy
-from pyhanko_certvalidator.errors import PathError, RevokedError, ValidationError
+from pyhanko_certvalidator.errors import (
+    InvalidCertificateError, PathError, RevokedError, ValidationError)
 
 from app.classify import classify_kind, dir_signature, load_certs, load_icp_roots
 from app.models import SignatureKind, SignatureResult, SignatureStatus
@@ -182,6 +183,13 @@ def _validate_core(sig, roots, icp_fps, mode, timeout, flags):
     if not st.trusted:
         indic = getattr(st.trust_problem_indic, "name", str(st.trust_problem_indic))
         if indic in _NO_TRUST_ANCHOR:
+            # O pyHanko dá o mesmo indicador para certificado autoassinado e para certificado
+            # que não pode assinar (uso de chave); só o primeiro é "apenas fora da ICP".
+            try:
+                _KEY_USAGE.validate(sig.signer_cert)
+            except InvalidCertificateError:
+                return res(SignatureStatus.INVALIDA,
+                           reason="O uso de chave do certificado não permite assinar documentos")
             return res(SignatureStatus.VALIDA, kind=SignatureKind.AVANCADA,
                        warning=_join(WARN_NON_ICP, None if has_ts else WARN_NO_TIMESTAMP,
                                      ts_warning))

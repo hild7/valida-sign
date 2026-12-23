@@ -18,7 +18,7 @@ RUN curl -fsSL -o /tmp/verapdf.zip "$VERAPDF_URL" \
     '<AutomatedInstallation langpack="eng">' \
     '<com.izforge.izpack.panels.htmlhello.HTMLHelloPanel id="welcome"/>' \
     '<com.izforge.izpack.panels.target.TargetPanel id="install_dir"><installpath>/opt/verapdf</installpath></com.izforge.izpack.panels.target.TargetPanel>' \
-    '<com.izforge.izpack.panels.packs.PacksPanel id="sdk_pack_select"><pack index="0" name="veraPDF Runtime" selected="true"/><pack index="1" name="veraPDF Mac and *nix Scripts" selected="true"/></com.izforge.izpack.panels.packs.PacksPanel>' \
+    '<com.izforge.izpack.panels.packs.PacksPanel id="sdk_pack_select"><pack index="0" name="veraPDF GUI" selected="true"/><pack index="1" name="veraPDF Mac and *nix Scripts" selected="true"/></com.izforge.izpack.panels.packs.PacksPanel>' \
     '<com.izforge.izpack.panels.install.InstallPanel id="install"/>' \
     '<com.izforge.izpack.panels.finish.FinishPanel id="finish"/>' \
     '</AutomatedInstallation>' > /tmp/auto-install.xml \

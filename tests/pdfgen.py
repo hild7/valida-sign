@@ -35,7 +35,8 @@ def base_pdf(encrypt_with: str | None = None) -> bytes:
 
 class Cert:
     def __init__(self, cn, issuer: "Cert | None" = None, not_before=None,
-                 days_valid=365, crl_url=None, timestamping=False, use_rsa=False, ca=False, non_repudiation=True):
+                 days_valid=365, crl_url=None, timestamping=False, use_rsa=False, ca=False, non_repudiation=True,
+                 digital_signature=True, key_encipherment=False):
         self.issuer = issuer
         self.key = (rsa.generate_private_key(65537, 2048) if use_rsa
                     else ec.generate_private_key(ec.SECP256R1()))
@@ -48,7 +49,7 @@ class Cert:
              .public_key(self.key.public_key()).serial_number(x509.random_serial_number())
              .not_valid_before(nb).not_valid_after(nb + datetime.timedelta(days=days_valid))
              .add_extension(x509.BasicConstraints(ca=is_ca, path_length=None), critical=True)
-             .add_extension(x509.KeyUsage(True, non_repudiation or is_ca, False, False, False, is_ca, is_ca,
+             .add_extension(x509.KeyUsage(digital_signature, non_repudiation or (is_ca and digital_signature), key_encipherment, False, False, is_ca, is_ca,
                                           False, False), critical=True))
         if timestamping:
             b = b.add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.TIME_STAMPING]),
