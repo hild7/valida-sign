@@ -106,8 +106,12 @@ h3{font-size:13px;background:#86a6e2;color:#fff;padding:5px 12px;margin:10px 0 4
 table{border-collapse:collapse;width:100%}th,td{text-align:left;vertical-align:top;padding:2px 12px}
 th{width:190px}td{overflow-wrap:anywhere}footer{margin-top:24px;font-size:11px;color:#5b6475}
 button{margin:12px 0;padding:8px 14px}
+h2.doc{background:#0a1d40;border-left:8px solid #f2b705;margin-top:12px;overflow-wrap:anywhere}
+@page{margin:14mm 12mm 16mm;@bottom-right{content:"Página " counter(page) " de " counter(pages);
+  font:10px Arial,sans-serif;color:#5b6475}}
+section+section{border-top:4px dashed #0a1d40;margin-top:36px;padding-top:24px}
 @media print{button{display:none}body{max-width:none;padding:0}*{print-color-adjust:exact;
--webkit-print-color-adjust:exact}section+section{break-before:page}h2,h3{break-after:avoid}
+-webkit-print-color-adjust:exact}section+section{break-before:page;border-top:0;margin:0;padding:0}h2,h3{break-after:avoid}
 table{break-inside:avoid}}
 """
 
@@ -152,9 +156,10 @@ def _signature_html(s: SignatureResult) -> str:
     return "".join(out)
 
 
-def _document_html(r: FileReport) -> str:
+def _document_html(r: FileReport, number: int, total: int) -> str:
     pdfa = _pdfa_text(r.pdfa) or (r.pdfa.error if r.pdfa else None)
-    out = ["<section>", _table([
+    title = html.escape(_clean(f"Documento {number} de {total} · {r.filename}"))
+    out = ["<section>", f'<h2 class="doc">{title}</h2>', _table([
         ("Nome do arquivo", r.filename), ("SHA-256 do arquivo", r.sha256),
         ("Tamanho", None if r.size is None else f"{r.size} bytes"),
         ("Data da validação", _when(r.validated_at)), ("PDF/A", pdfa),
@@ -175,7 +180,7 @@ def to_html(reports: list[FileReport]) -> bytes:
         f"<title>Relatório de conformidade</title><style>{_STYLE}</style></head><body>"
         "<header><h1>Relatório de conformidade</h1>valida-sign · validação de assinaturas</header>"
         '<button id="print">Imprimir / Salvar como PDF</button>'
-        + "".join(_document_html(r) for r in reports)
+        + "".join(_document_html(r, n, len(reports)) for n, r in enumerate(reports, 1))
         + f"<footer>Versão do valida-sign: {version}. Relatório informativo, sem assinatura digital: "
           "confira o SHA-256 para saber se o documento é o mesmo que foi validado. Não substitui "
           "o verificador oficial (validar.iti.gov.br).</footer>"

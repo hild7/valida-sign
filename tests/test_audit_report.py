@@ -91,3 +91,16 @@ def test_report_endpoint_serves_html(client, signed_pdf):
     r = c.post("/api/report/html", json=payload)
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
     assert payload["reports"][0]["sha256"] in r.text
+
+
+def test_html_report_separates_one_file_from_the_next():
+    html = to_html([_report(filename="um.pdf"), _report(filename="<b>dois.pdf")]).decode("utf-8")
+    first, second = html.index("Documento 1 de 2 · um.pdf"), html.index("Documento 2 de 2 · &lt;b&gt;dois.pdf")
+    assert first < second and html.count("<section>") == 2
+    assert "section+section{border-top:" in html
+
+
+def test_html_report_numbers_printed_pages():
+    html = to_html([_report()]).decode("utf-8")
+    assert "@page" in html
+    assert 'content:"Página " counter(page) " de " counter(pages)' in html
